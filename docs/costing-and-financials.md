@@ -290,6 +290,29 @@ Kept on the Menu page, or imported from a sheet (`GET /api/menu/template`, then 
 is known changes that item; an unknown category is added; a row that cannot be read is left out
 and said why, the others imported.
 
+### The master menu, with its add-ons (المنيو الرئيسي والإضافات)
+
+The menu here is the master for the POS and the delivery app: categories (`C3`), items (`155`),
+sizes (`155-2`) and add-ons (`A7`) are known everywhere by these codes, which never change.
+
+- **An add-on** has its own recipe (a Kumpir-Beef Kofta portion), its English and Arabic names, its
+  price, and where it is sold: **On sale**, **POS**, **App** (the add-ons table's *Sold on*).
+- **An item's add-ons** are chosen in its dialog (*Manage Add-ons · الإضافات*), in the order they
+  are offered, with how they are chosen: optional and any number (the default), **Required** (one
+  at least) or **One only**. An add-on is never a dish of its own in a category.
+- **An item is sold on** the POS, the delivery app, or both (*Sold on the POS*, *Sold on the
+  delivery app*; both by default).
+- **Sold with an add-on**, an item's sale takes both recipes from stock: the Z report and the POS's
+  `day.closed` name each line's add-ons by code (`"addOns": ["A7"]`), and the live sales dashboard
+  costs the add-on's row (`A7`) by its recipe beside the item's.
+
+The delivery app reads the menu at `GET /api/integrations/menu` with the key in `X-Api-Key`: this
+server's `COSTING_MENU_API_KEY` (unset, the door is shut, 401). It is the POS's menu (below) with
+the categories' codes, each item's `categoryCode`, `availableInPos`, `availableInDelivery`,
+`addOnsRequired`, `addOnsSingleChoice` and `addOnCodes`, the add-ons' list with their channels and
+`hasRecipe`, and the codes no longer sold (`discontinuedItemCodes`, `discontinuedAddOnCodes`).
+`GET /api/integrations/menu/ping` tests the key.
+
 ### Putting recipes on the menu (إضافة للمنيو)
 
 A recipe off the menu (standalone) does not sell until it is on it. **Add to menu** on Recipes, on
@@ -1480,7 +1503,7 @@ the answer is 401 and the call is logged.
 | Call | What it does |
 | --- | --- |
 | `GET /api/integrations/pos/ping` | The link test: `{ ok, system, company, atUtc }` |
-| `GET /api/integrations/pos/menu` | The menu: categories, items by their number (6101) with price and availability, sizes by their code (6101-17), add-ons (A3), and whether each has a recipe (`hasRecipe`) |
+| `GET /api/integrations/pos/menu` | The menu: categories (with their codes, C3), items by their number (6101) with price, availability and the channels they are sold on, sizes by their code (6101-17), each item's add-ons in order (`addOnCodes`) and how they are chosen, the add-ons (A3) with their channels, and whether each has a recipe (`hasRecipe`) |
 | `GET /api/integrations/pos/suppliers` | The suppliers not archived, for an expense, a credit invoice or a supplier payment at the till: `[{ id, name, nameAr }]` |
 | `POST /api/integrations/pos/z-report` | A shift's Z report (below) |
 | `POST /api/integrations/pos/events` | The POS's own event envelope (`{ id, kind, branchCode, occurredAtUtc, data }`): `day.closed` is read as a Z report, `paid-out` and `credit-invoice` as the floor's documents (below); any other kind is answered 202 and left |
@@ -1493,7 +1516,8 @@ A Z report:
   "takings": { "totalCash": 220.0, "totalCard": 30.0, "totalTax": 35.0, "voidsAmount": 330.0,
                "voidReasons": [{ "reason": "Item quality", "count": 1, "amount": 140.0 }],
                "discountsAmount": 60.0, "discountReasons": ["Staff", { "reason": "Loyalty", "amount": 50.0, "count": 2 }] },
-  "soldItems": [{ "itemCode": "6101-17", "quantitySold": 1 }, { "itemCode": 9003, "quantitySold": 2 }],
+  "soldItems": [{ "itemCode": "6101-17", "quantitySold": 1 }, { "itemCode": 9003, "quantitySold": 2 },
+                { "itemCode": 155, "quantitySold": 2, "addOns": ["A7"] }],
   "wastedItems": [{ "itemCode": "6101-18", "quantity": 1, "reason": "Item quality" }]
 }
 ```
@@ -1513,7 +1537,9 @@ by its code, or a size by its code (`6101-17`); an item sold by size without one
 in `size`, and a line with no code is found by its `name`. `wastedItems` were made and then voided
 after the kitchen. `discountsAmount` (optional) is what was taken off the menu prices before the
 money was collected; each of `discountReasons` is a name (counted once, its amount not said) or `{
-reason, amount, count }`. A combo is sold by its code, as any item.
+reason, amount, count }`. A combo is sold by its code, as any item. A line's `addOns` (optional) are
+the add-ons each of them was sold with, by their codes (`A7`): their recipes are taken with the
+item's; a code that is not an add-on on the menu refuses the report (422).
 
 ### What a Z report makes
 

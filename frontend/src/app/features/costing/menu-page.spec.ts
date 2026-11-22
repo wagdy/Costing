@@ -170,6 +170,8 @@ describe('an item of the menu', () => {
     expect(addItem).toHaveBeenCalledWith({
       number: null, name: 'Pepperoni', nameAr: null, category: 'Pizza', price: 150, isPriceBasedOnAddons: false, isAvailable: true,
       sizes: [{ name: 'Large', nameAr: null, price: 190 }], addOnIds: [3],
+      // Sold on both by default, its add-ons optional and any number of them.
+      availableInPos: true, availableInDelivery: true, addOnsRequired: false, addOnsSingleChoice: false,
     });
     expect(close).toHaveBeenCalledWith(saved);
   });

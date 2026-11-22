@@ -18,15 +18,21 @@ public sealed record MenuSizeDto(int Id, string Name, string? NameAr, decimal Pr
 // ComboOfferId: a combo offer sold under this number, changed on Recipes → Combos & offers only.
 public sealed record MenuItemDto(
     int Id, string Name, string? NameAr, string Category, decimal Price, bool IsPriceBasedOnAddons, bool IsAvailable, bool IsDeleted,
-    IReadOnlyList<MenuSizeDto> Sizes, IReadOnlyList<int> AddOnIds, Guid? ComboOfferId = null)
+    IReadOnlyList<MenuSizeDto> Sizes, IReadOnlyList<int> AddOnIds, Guid? ComboOfferId = null, bool AvailableInPos = true, bool AvailableInDelivery = true,
+    bool AddOnsRequired = false, bool AddOnsSingleChoice = false)
 {
     public static MenuItemDto From(MenuItem item) => new(
         item.Id, item.Name, item.NameAr, item.Category, item.Price, item.IsPriceBasedOnAddons, item.IsAvailable, item.IsDeleted,
         item.Variants.OrderBy(v => v.DisplayOrder).ThenBy(v => v.Id).Select(v => new MenuSizeDto(v.Id, v.Name, v.NameAr, v.Price)).ToList(),
-        item.AddOnIds, item.ComboOfferId);
+        item.AddOnIds, item.ComboOfferId, item.AvailableInPos, item.AvailableInDelivery, item.AddOnsRequired, item.AddOnsSingleChoice);
 }
 
-public sealed record AddOnDto(int Id, string Name, string? NameAr, decimal Price, bool IsDeleted);
+public sealed record AddOnDto(int Id, string Name, string? NameAr, decimal Price, bool IsDeleted, bool IsAvailable = true, bool AvailableInPos = true,
+    bool AvailableInDelivery = true)
+{
+    public static AddOnDto From(AddOn addOn) =>
+        new(addOn.Id, addOn.Name, addOn.NameAr, addOn.Price, addOn.IsDeleted, addOn.IsAvailable, addOn.AvailableInPos, addOn.AvailableInDelivery);
+}
 
 public sealed record MenuDto(IReadOnlyList<MenuCategoryDto> Categories, IReadOnlyList<MenuItemDto> Items, IReadOnlyList<AddOnDto> AddOns);
 
@@ -50,7 +56,7 @@ internal static class MenuReader
             .ToList();
         return new MenuDto(
             categories, items.Select(MenuItemDto.From).ToList(),
-            (await menu.GetAddOnsAsync(cancellationToken)).Select(a => new AddOnDto(a.Id, a.Name, a.NameAr, a.Price, a.IsDeleted)).ToList());
+            (await menu.GetAddOnsAsync(cancellationToken)).Select(AddOnDto.From).ToList());
     }
 }
 
@@ -112,10 +118,14 @@ internal sealed class DeleteMenuCategoryHandler(IMenuRepository menu, IUnitOfWor
 
 public sealed record MenuSizeInput(string Name, string? NameAr, decimal Price);
 
-// Added (no Id: Number, or the next one) or changed. Its category is one on the menu, by name.
+// Added (no Id: Number, or the next one) or changed. Its category is one on the menu, by name. Its
+// add-ons in the order they are offered; sold on the POS and the delivery app unless taken off one;
+// its add-ons optional and any number of them unless Required (one at least) or SingleChoice (one
+// at most).
 public sealed record SaveMenuItemCommand(
     int? Id, int? Number, string Name, string? NameAr, string Category, decimal Price, bool IsPriceBasedOnAddons, bool IsAvailable,
-    IReadOnlyList<MenuSizeInput>? Sizes, IReadOnlyList<int>? AddOnIds) : IRequest<MenuItemDto>, IRetryOnConflict;
+    IReadOnlyList<MenuSizeInput>? Sizes, IReadOnlyList<int>? AddOnIds, bool AvailableInPos = true, bool AvailableInDelivery = true,
+    bool AddOnsRequired = false, bool AddOnsSingleChoice = false) : IRequest<MenuItemDto>, IRetryOnConflict;
 
 internal sealed class SaveMenuItemHandler(IMenuRepository menu, IUnitOfWork unitOfWork) : IRequestHandler<SaveMenuItemCommand, MenuItemDto>
 {
@@ -125,6 +135,8 @@ internal sealed class SaveMenuItemHandler(IMenuRepository menu, IUnitOfWork unit
         await MenuChecks.AddOnsAsync(menu, request.AddOnIds ?? [], cancellationToken);
         if (request.IsPriceBasedOnAddons && (request.AddOnIds ?? []).Count == 0)
             throw new DomainException("An item priced by its add-ons has at least one add-on.");
+        if (request.AddOnsRequired && (request.AddOnIds ?? []).Count == 0)
+            throw new DomainException("An item whose add-ons are required has at least one add-on.");
 
         MenuItem item;
         if (request.Id is { } id)
@@ -146,6 +158,8 @@ internal sealed class SaveMenuItemHandler(IMenuRepository menu, IUnitOfWork unit
         item.SetVariants((request.Sizes ?? []).Select(s => (s.Name, s.NameAr, s.Price)).ToList());
         item.SetAddOns(request.AddOnIds ?? []);
         item.SetAvailable(request.IsAvailable);
+        item.SetChannels(request.AvailableInPos, request.AvailableInDelivery);
+        item.SetAddOnRule(request.AddOnsRequired, request.AddOnsSingleChoice);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return MenuItemDto.From(item);
     }
@@ -172,7 +186,9 @@ internal sealed class SetMenuItemDeletedHandler(IMenuRepository menu, IUnitOfWor
 
 // ---- Add-ons ----
 
-public sealed record SaveAddOnCommand(int? Id, string Name, string? NameAr, decimal Price) : IRequest<AddOnDto>, IRetryOnConflict;
+// Offered (IsAvailable) or off for a while, and where: the POS, the delivery app.
+public sealed record SaveAddOnCommand(int? Id, string Name, string? NameAr, decimal Price, bool IsAvailable = true, bool AvailableInPos = true,
+    bool AvailableInDelivery = true) : IRequest<AddOnDto>, IRetryOnConflict;
 
 internal sealed class SaveAddOnHandler(IMenuRepository menu, IUnitOfWork unitOfWork) : IRequestHandler<SaveAddOnCommand, AddOnDto>
 {
@@ -193,8 +209,10 @@ internal sealed class SaveAddOnHandler(IMenuRepository menu, IUnitOfWork unitOfW
             menu.AddAddOn(addOn);
         }
 
+        addOn.SetAvailable(request.IsAvailable);
+        addOn.SetChannels(request.AvailableInPos, request.AvailableInDelivery);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return new AddOnDto(addOn.Id, addOn.Name, addOn.NameAr, addOn.Price, addOn.IsDeleted);
+        return AddOnDto.From(addOn);
     }
 }
 
@@ -210,7 +228,7 @@ internal sealed class SetAddOnDeletedHandler(IMenuRepository menu, IUnitOfWork u
         else
             addOn.Restore();
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        return new AddOnDto(addOn.Id, addOn.Name, addOn.NameAr, addOn.Price, addOn.IsDeleted);
+        return AddOnDto.From(addOn);
     }
 }
 

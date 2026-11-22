@@ -84,13 +84,13 @@ public sealed class MenuController(ISender sender) : ControllerBase
     [CostingTab(CostingTabs.Menu)]
     [Authorize(Policy = Permissions.InventoryManage)]
     public Task<AddOnDto> AddAddOn(AddOnRequest request, CancellationToken cancellationToken) =>
-        sender.Send(new SaveAddOnCommand(null, request.Name, request.NameAr, request.Price), cancellationToken);
+        sender.Send(request.Command(null), cancellationToken);
 
     [HttpPut("add-ons/{addOnId:int}")]
     [CostingTab(CostingTabs.Menu)]
     [Authorize(Policy = Permissions.InventoryManage)]
     public Task<AddOnDto> UpdateAddOn(int addOnId, AddOnRequest request, CancellationToken cancellationToken) =>
-        sender.Send(new SaveAddOnCommand(addOnId, request.Name, request.NameAr, request.Price), cancellationToken);
+        sender.Send(request.Command(addOnId), cancellationToken);
 
     [HttpDelete("add-ons/{addOnId:int}")]
     [CostingTab(CostingTabs.Menu)]
@@ -125,13 +125,18 @@ public sealed record MenuCategoryRequest(string Name, string? NameAr, int? Displ
 
 public sealed record MenuItemRequest(
     int? Number, string Name, string? NameAr, string Category, decimal Price, bool IsPriceBasedOnAddons, bool IsAvailable = true,
-    IReadOnlyList<MenuSizeInput>? Sizes = null, IReadOnlyList<int>? AddOnIds = null)
+    IReadOnlyList<MenuSizeInput>? Sizes = null, IReadOnlyList<int>? AddOnIds = null, bool AvailableInPos = true, bool AvailableInDelivery = true,
+    bool AddOnsRequired = false, bool AddOnsSingleChoice = false)
 {
     public SaveMenuItemCommand Command(int? id) =>
-        new(id, Number, Name, NameAr, Category, Price, IsPriceBasedOnAddons, IsAvailable, Sizes, AddOnIds);
+        new(id, Number, Name, NameAr, Category, Price, IsPriceBasedOnAddons, IsAvailable, Sizes, AddOnIds, AvailableInPos, AvailableInDelivery,
+            AddOnsRequired, AddOnsSingleChoice);
 }
 
-public sealed record AddOnRequest(string Name, string? NameAr, decimal Price);
+public sealed record AddOnRequest(string Name, string? NameAr, decimal Price, bool IsAvailable = true, bool AvailableInPos = true, bool AvailableInDelivery = true)
+{
+    public SaveAddOnCommand Command(int? id) => new(id, Name, NameAr, Price, IsAvailable, AvailableInPos, AvailableInDelivery);
+}
 
 public sealed record AddRecipesToMenuRequest(IReadOnlyList<RecipeToMenu>? Recipes);
 

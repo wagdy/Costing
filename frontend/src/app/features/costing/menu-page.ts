@@ -13,7 +13,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
-import { Menu, MenuAddOn, MenuImportResult, MenuItem, MenuItemInput, MenuSalesApi } from '../../core/costing/menu-sales.api';
+import { AddOnFlags, Menu, MenuAddOn, MenuImportResult, MenuItem, MenuItemInput, MenuSalesApi, addOnFlags } from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -87,6 +87,10 @@ export interface MenuItemDialogData {
           <mat-checkbox name="byAddOns" [(ngModel)]="byAddOns">Priced by its add-ons · السعر بالإضافات</mat-checkbox>
           <mat-checkbox name="available" [(ngModel)]="available">On sale · متاح</mat-checkbox>
         </div>
+        <div class="row">
+          <mat-checkbox name="inPos" [(ngModel)]="inPos">Sold on the POS · نقطة البيع</mat-checkbox>
+          <mat-checkbox name="inDelivery" [(ngModel)]="inDelivery">Sold on the delivery app · تطبيق التوصيل</mat-checkbox>
+        </div>
 
         <h3>Sizes <span class="inline-ar">الأحجام</span></h3>
         @for (s of sizes; track $index; let i = $index) {
@@ -109,15 +113,24 @@ export interface MenuItemDialogData {
         <button mat-button type="button" (click)="sizes.push({ name: '', nameAr: null, price: 0 })"><mat-icon>add</mat-icon> Add a size <span class="inline-ar">إضافة حجم</span></button>
 
         @if (data.menu.addOns.length) {
-          <h3>Add-ons it is sold with <span class="inline-ar">الإضافات</span></h3>
+          <h3>Manage Add-ons <span class="inline-ar">الإضافات</span></h3>
           <mat-form-field class="full">
             <mat-label>Add-ons · الإضافات</mat-label>
             <mat-select name="addOns" [(ngModel)]="addOnIds" multiple>
               @for (a of liveAddOns; track a.id) {
-                <mat-option [value]="a.id">{{ a.name }} · {{ a.price }}</mat-option>
+                <mat-option [value]="a.id">A{{ a.id }} · {{ a.name }} · {{ a.price }}</mat-option>
               }
             </mat-select>
+            <mat-hint>Each costed by its own recipe with the item · كل إضافة بوصفتها</mat-hint>
           </mat-form-field>
+          <div class="row">
+            <mat-checkbox name="addOnsRequired" [(ngModel)]="addOnsRequired" [disabled]="!addOnIds.length">
+              Required: one at least · إجباري
+            </mat-checkbox>
+            <mat-checkbox name="addOnsSingle" [(ngModel)]="addOnsSingleChoice" [disabled]="!addOnIds.length">
+              One only · اختيار واحد
+            </mat-checkbox>
+          </div>
         }
       </form>
       @if (error(); as message) {
@@ -182,6 +195,10 @@ export class MenuItemDialog {
   protected available = this.data.item?.isAvailable ?? true;
   protected sizes = (this.data.item?.sizes ?? []).map((s) => ({ name: s.name, nameAr: s.nameAr, price: s.price }));
   protected addOnIds = [...(this.data.item?.addOnIds ?? [])];
+  protected inPos = this.data.item?.availableInPos ?? true;
+  protected inDelivery = this.data.item?.availableInDelivery ?? true;
+  protected addOnsRequired = this.data.item?.addOnsRequired ?? false;
+  protected addOnsSingleChoice = this.data.item?.addOnsSingleChoice ?? false;
   protected readonly liveAddOns = this.data.menu.addOns.filter((a) => !a.isDeleted || this.addOnIds.includes(a.id));
   protected readonly saving = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -199,6 +216,10 @@ export class MenuItemDialog {
       isAvailable: this.available,
       sizes: this.sizes.map((s) => ({ name: s.name.trim(), nameAr: s.nameAr?.trim() || null, price: Number(s.price) || 0 })),
       addOnIds: this.addOnIds,
+      availableInPos: this.inPos,
+      availableInDelivery: this.inDelivery,
+      addOnsRequired: this.addOnIds.length > 0 && this.addOnsRequired,
+      addOnsSingleChoice: this.addOnIds.length > 0 && this.addOnsSingleChoice,
     };
     try {
       const saved = await firstValueFrom(this.data.item ? this.api.saveItem(this.data.item.id, input) : this.api.addItem(input));
@@ -358,6 +379,7 @@ export class MenuItemDialog {
               <th>Code<span class="ar">الكود</span></th>
               <th>Add-on<span class="ar">الإضافة</span></th>
               <th class="num">Price<span class="ar">السعر</span></th>
+              <th>Sold on<span class="ar">البيع</span></th>
               <th><span class="visually-hidden">Actions</span></th>
             </tr>
           </thead>
@@ -367,6 +389,21 @@ export class MenuItemDialog {
                 <td class="code">A{{ a.id }}</td>
                 <td>{{ a.name }}@if (a.nameAr) {<span class="inline-ar">{{ a.nameAr }}</span>}</td>
                 <td class="num">{{ a.price | money }}</td>
+                <td class="sold-on">
+                  @if (!a.isDeleted && canChange) {
+                    <button type="button" class="flag" [class.on]="a.isAvailable !== false" (click)="flipAddOn(a, 'isAvailable')"
+                      [attr.aria-pressed]="a.isAvailable !== false">On sale</button>
+                    <button type="button" class="flag" [class.on]="a.availableInPos !== false" (click)="flipAddOn(a, 'availableInPos')"
+                      [attr.aria-pressed]="a.availableInPos !== false">POS</button>
+                    <button type="button" class="flag" [class.on]="a.availableInDelivery !== false"
+                      (click)="flipAddOn(a, 'availableInDelivery')" [attr.aria-pressed]="a.availableInDelivery !== false">App</button>
+                  } @else if (!a.isDeleted) {
+                    <!-- Read only: where it is sold, as labels. -->
+                    <span class="flag" [class.on]="a.isAvailable !== false">On sale</span>
+                    <span class="flag" [class.on]="a.availableInPos !== false">POS</span>
+                    <span class="flag" [class.on]="a.availableInDelivery !== false">App</span>
+                  }
+                </td>
                 <td class="num actions">
                   @if (canChange) {
                     @if (a.isDeleted) {
@@ -397,6 +434,10 @@ export class MenuItemDialog {
   `,
   styleUrl: './costing.scss',
   styles: `
+    .sold-on { white-space: nowrap; }
+    .flag { border: 1px solid #cbd5e1; background: #fff; color: #64748b; border-radius: 999px; padding: 2px 8px; margin-inline-end: 4px; font: inherit; font-size: 12px; cursor: pointer; text-decoration: line-through; }
+    .flag.on { border-color: #16a34a; background: #f0fdf4; color: #166534; text-decoration: none; }
+    span.flag { cursor: default; display: inline-block; }
     .search {
       width: 240px;
     }
@@ -554,9 +595,16 @@ export class MenuPage {
       return;
     }
     await this.run(
-      () => firstValueFrom(addOn ? this.api.saveAddOn(addOn.id, name, addOn.nameAr, price) : this.api.addAddOn(name, null, price)),
+      () => firstValueFrom(addOn ? this.api.saveAddOn(addOn.id, name, addOn.nameAr, price, addOnFlags(addOn)) : this.api.addAddOn(name, null, price)),
       `${name} saved.`,
     );
+  }
+
+  // On sale or off for a while, on the POS, on the delivery app: one tap, the rest kept.
+  protected async flipAddOn(addOn: MenuAddOn, flag: keyof AddOnFlags): Promise<void> {
+    const flags = addOnFlags(addOn);
+    flags[flag] = !flags[flag];
+    await this.run(() => firstValueFrom(this.api.saveAddOn(addOn.id, addOn.name, addOn.nameAr, addOn.price, flags)), `${addOn.name} saved.`);
   }
 
   protected async deleteAddOn(addOn: MenuAddOn): Promise<void> {

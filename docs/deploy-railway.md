@@ -16,6 +16,7 @@ PostgreSQL database beside it. The API serves the app and its own API on Railway
 | `Auth__SigningKey` | A secret of 32 bytes or more that you make: `openssl rand -base64 48`. Never commit it |
 | `Auth__FirstManager__Email`, `Auth__FirstManager__Name`, `Auth__FirstManager__Password` | The first manager, made on the first start when there is no user yet. Sign in, change the password on Your account, then delete `Auth__FirstManager__Password` |
 | `Company__Name`, `Company__TimeZoneId`, `Company__WorkdayStartsAtHour`, `Company__Country`, `Company__CurrencySymbol`, `Company__CurrencyPosition` | Optional: the company's settings for the first start (else "My company", Africa/Cairo, 4, Egypt, L.E before). A manager changes them on Settings after |
+| `COSTING_MENU_API_KEY` | Optional: the delivery app's key to the master menu (`GET /api/integrations/menu`), 32 characters or more: `openssl rand -hex 32`. The same value is the delivery app's own `COSTING_MENU_API_KEY`. Unset, the door is shut. Never commit it |
 
 `PORT` is Railway's own: the app listens on it. The image trusts the proxy's forwarded headers
 (`ASPNETCORE_FORWARDEDHEADERS_ENABLED`), so the sign-in limits count each client's own address.

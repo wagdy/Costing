@@ -1639,6 +1639,15 @@ namespace Costing.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<bool>("AvailableInDelivery")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AvailableInPos")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsAvailable")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -1773,6 +1782,18 @@ namespace Costing.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer[]")
                         .HasDefaultValueSql("'{}'::integer[]");
+
+                    b.Property<bool>("AddOnsRequired")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AddOnsSingleChoice")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AvailableInDelivery")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AvailableInPos")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Category")
                         .IsRequired()

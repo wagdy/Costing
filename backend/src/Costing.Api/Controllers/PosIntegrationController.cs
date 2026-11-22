@@ -157,8 +157,8 @@ public sealed record ZReportRequest(
         Takings is { } t
             ? new ZReportTakings(t.TotalCash, t.TotalCard, t.TotalTax, t.VoidsAmount, t.VoidReasons, t.DiscountsAmount ?? 0, Reasons(t.DiscountReasons))
             : null!,
-        (SoldItems ?? []).Select(i => new ZReportItem(Code(i.ItemCode), i.QuantitySold, i.Size, i.Name)).ToList(),
-        (WastedItems ?? []).Select(i => new ZReportItem(Code(i.ItemCode), i.Quantity, i.Size, i.Name, i.Reason)).ToList());
+        (SoldItems ?? []).Select(i => new ZReportItem(Code(i.ItemCode), i.QuantitySold, i.Size, i.Name, AddOns: i.AddOns)).ToList(),
+        (WastedItems ?? []).Select(i => new ZReportItem(Code(i.ItemCode), i.Quantity, i.Size, i.Name, i.Reason, i.AddOns)).ToList());
 
     // Each discount reason as a name ("Loyalty": once, its amount not said) or as { reason, amount, count }.
     private static IReadOnlyList<Costing.Domain.Sales.DiscountReason>? Reasons(IReadOnlyList<JsonElement>? reasons) =>
@@ -187,9 +187,11 @@ public sealed record ZReportTakingsRequest(
     decimal TotalCash, decimal TotalCard, decimal TotalTax, decimal VoidsAmount, IReadOnlyList<ZReportVoidReason>? VoidReasons,
     decimal? DiscountsAmount = null, IReadOnlyList<JsonElement>? DiscountReasons = null);
 
-public sealed record ZReportSoldItem(JsonElement? ItemCode, int QuantitySold, string? Size = null, string? Name = null);
+// AddOns: the add-ons on each of them by code (A3), costed by their recipes with the item.
+public sealed record ZReportSoldItem(JsonElement? ItemCode, int QuantitySold, string? Size = null, string? Name = null, IReadOnlyList<string>? AddOns = null);
 
-public sealed record ZReportWastedItem(JsonElement? ItemCode, int Quantity, string? Size = null, string? Name = null, string? Reason = null);
+public sealed record ZReportWastedItem(JsonElement? ItemCode, int Quantity, string? Size = null, string? Name = null, string? Reason = null,
+    IReadOnlyList<string>? AddOns = null);
 
 // Settings → POS Integration, a manager's: the key (made, or made again) and the sync log.
 [ApiController]

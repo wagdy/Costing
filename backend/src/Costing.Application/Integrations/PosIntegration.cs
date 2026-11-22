@@ -130,19 +130,27 @@ internal sealed class VerifyPosKeyHandler(IPosLinkStore links) : IRequestHandler
 
 // ---- The menu, as the POS reads it ----
 
-// Codes as Costing's reports write them: an item by its number (6101), a size as the item's number
-// and the size's (6101-17), an add-on as A and its number (A3).
+// The master menu (the POS's, and the delivery app's: GET /api/integrations/menu). Codes as Costing's
+// reports write them, the same everywhere: a category as C and its number (C4), an item by its
+// number (6101), a size as the item's number and the size's (6101-17), an add-on as A and its
+// number (A3). Each item's add-ons in the order they are offered, how they are chosen (optional and
+// any number, unless AddOnsRequired or AddOnsSingleChoice), and where it is sold (AvailableInPos,
+// AvailableInDelivery). Add-ons are their own list, never dishes of a category. What Costing no longer
+// sells (deleted) is listed by code, for the others to take off without losing past orders.
 public sealed record PosMenuSizeDto(string Code, int VariantId, string Name, string? NameAr, decimal Price);
 
 public sealed record PosMenuItemDto(
     int Code, string Name, string? NameAr, string Category, decimal Price, bool IsAvailable, bool PricedByAddOns, bool HasRecipe,
-    IReadOnlyList<PosMenuSizeDto> Sizes, IReadOnlyList<string> AddOnCodes);
+    IReadOnlyList<PosMenuSizeDto> Sizes, IReadOnlyList<string> AddOnCodes, string? CategoryCode = null, bool AvailableInPos = true,
+    bool AvailableInDelivery = true, bool AddOnsRequired = false, bool AddOnsSingleChoice = false);
 
-public sealed record PosMenuCategoryDto(string Name, string? NameAr, int DisplayOrder);
+public sealed record PosMenuCategoryDto(string Name, string? NameAr, int DisplayOrder, string? Code = null);
 
-public sealed record PosMenuAddOnDto(string Code, string Name, string? NameAr, decimal Price);
+public sealed record PosMenuAddOnDto(string Code, string Name, string? NameAr, decimal Price, bool IsAvailable = true, bool AvailableInPos = true,
+    bool AvailableInDelivery = true, bool HasRecipe = false);
 
-public sealed record PosMenuDto(DateTime AtUtc, IReadOnlyList<PosMenuCategoryDto> Categories, IReadOnlyList<PosMenuItemDto> Items, IReadOnlyList<PosMenuAddOnDto> AddOns);
+public sealed record PosMenuDto(DateTime AtUtc, IReadOnlyList<PosMenuCategoryDto> Categories, IReadOnlyList<PosMenuItemDto> Items, IReadOnlyList<PosMenuAddOnDto> AddOns,
+    IReadOnlyList<int>? DiscontinuedItemCodes = null, IReadOnlyList<string>? DiscontinuedAddOnCodes = null);
 
 public sealed record GetPosMenuQuery : IRequest<PosMenuDto>;
 
@@ -151,22 +159,32 @@ internal sealed class GetPosMenuHandler(IMenuRepository menu, IRecipeRepository 
     public async Task<PosMenuDto> Handle(GetPosMenuQuery request, CancellationToken cancellationToken)
     {
         var categories = await menu.GetCategoriesAsync(cancellationToken);
-        var items = (await menu.GetItemsAsync(cancellationToken)).Where(i => !i.IsDeleted).OrderBy(i => i.Id).ToList();
-        var addOns = (await menu.GetAddOnsAsync(cancellationToken)).Where(a => !a.IsDeleted).OrderBy(a => a.Id).ToList();
-        var targets = items.SelectMany(i => i.Variants.Select(v => RecipeTarget.ForVariant(i.Id, v.Id)).Prepend(RecipeTarget.ForMenuItem(i.Id))).ToList();
-        var withRecipe = (await recipes.GetByTargetsAsync(targets, cancellationToken))
-            .Where(r => !r.IsDeleted && r.Target is { Kind: RecipeTargetKind.MenuItem })
-            .Select(r => r.Target!.Value.CatalogItemId).ToHashSet();
+        var everyItem = await menu.GetItemsAsync(cancellationToken);
+        var everyAddOn = await menu.GetAddOnsAsync(cancellationToken);
+        var items = everyItem.Where(i => !i.IsDeleted).OrderBy(i => i.Id).ToList();
+        var addOns = everyAddOn.Where(a => !a.IsDeleted).OrderBy(a => a.Id).ToList();
+        var targets = items.SelectMany(i => i.Variants.Select(v => RecipeTarget.ForVariant(i.Id, v.Id)).Prepend(RecipeTarget.ForMenuItem(i.Id)))
+            .Concat(addOns.Select(a => RecipeTarget.ForAddOn(a.Id))).ToList();
+        var recipeTargets = (await recipes.GetByTargetsAsync(targets, cancellationToken)).Where(r => !r.IsDeleted && r.Target is not null)
+            .Select(r => r.Target!.Value).ToList();
+        var withRecipe = recipeTargets.Where(t => t.Kind == RecipeTargetKind.MenuItem).Select(t => t.CatalogItemId).ToHashSet();
+        var addOnsWithRecipe = recipeTargets.Where(t => t.Kind == RecipeTargetKind.AddOn).Select(t => t.CatalogItemId).ToHashSet();
         var live = addOns.Select(a => a.Id).ToHashSet();
+        var categoryCodes = categories.GroupBy(c => c.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => $"C{g.First().Id}", StringComparer.OrdinalIgnoreCase);
 
         return new PosMenuDto(
             DateTime.UtcNow,
-            categories.OrderBy(c => c.DisplayOrder).ThenBy(c => c.Name).Select(c => new PosMenuCategoryDto(c.Name, c.NameAr, c.DisplayOrder)).ToList(),
+            categories.OrderBy(c => c.DisplayOrder).ThenBy(c => c.Name).Select(c => new PosMenuCategoryDto(c.Name, c.NameAr, c.DisplayOrder, $"C{c.Id}")).ToList(),
             items.Select(i => new PosMenuItemDto(
                 i.Id, i.Name, i.NameAr, i.Category, i.Price, i.IsAvailable, i.IsPriceBasedOnAddons, withRecipe.Contains(i.Id),
                 i.Variants.OrderBy(v => v.DisplayOrder).Select(v => new PosMenuSizeDto($"{i.Id}-{v.Id}", v.Id, v.Name, v.NameAr, v.Price)).ToList(),
-                i.AddOnIds.Where(live.Contains).Select(id => $"A{id}").ToList())).ToList(),
-            addOns.Select(a => new PosMenuAddOnDto($"A{a.Id}", a.Name, a.NameAr, a.Price)).ToList());
+                i.AddOnIds.Where(live.Contains).Select(id => $"A{id}").ToList(), categoryCodes.GetValueOrDefault(i.Category.Trim()),
+                i.AvailableInPos, i.AvailableInDelivery, i.AddOnsRequired, i.AddOnsSingleChoice)).ToList(),
+            addOns.Select(a => new PosMenuAddOnDto($"A{a.Id}", a.Name, a.NameAr, a.Price, a.IsAvailable, a.AvailableInPos, a.AvailableInDelivery,
+                addOnsWithRecipe.Contains(a.Id))).ToList(),
+            everyItem.Where(i => i.IsDeleted).Select(i => i.Id).Order().ToList(),
+            everyAddOn.Where(a => a.IsDeleted).Select(a => $"A{a.Id}").Order(StringComparer.Ordinal).ToList());
     }
 }
 
@@ -174,7 +192,9 @@ internal sealed class GetPosMenuHandler(IMenuRepository menu, IRecipeRepository 
 
 // A line of it: the item by its code (6101, a size 6101-17) or name, and for an item sold by size
 // without a size code, its size by name. Reason: why it was voided, for waste.
-public sealed record ZReportItem(string ItemCode, int Quantity, string? Size = null, string? Name = null, string? Reason = null);
+// AddOns: the add-ons on each of them, by code (A3), so their recipes are costed with the item's.
+public sealed record ZReportItem(string ItemCode, int Quantity, string? Size = null, string? Name = null, string? Reason = null,
+    IReadOnlyList<string>? AddOns = null);
 
 public sealed record ZReportVoidReason(string Reason, int Count, decimal Amount);
 
@@ -437,17 +457,18 @@ internal sealed class ReceiveZReportHandler(
         var discountReasons = Discounts.Clean(discounts, dayReports.SelectMany(r => r.Takings.DiscountReasons ?? []));
 
         // The sales summary: each item sold, and each made and voided after the kitchen, as waste.
-        var sold = new Dictionary<(int Item, int? Variant), int>();
-        var wasted = new Dictionary<(int Item, int? Variant), int>();
+        // An item with add-ons is its own line, so the add-ons' recipes are costed with it.
+        var sold = new Dictionary<(int Item, int? Variant, string AddOns), int>();
+        var wasted = new Dictionary<(int Item, int? Variant, string AddOns), int>();
         foreach (var each in dayReports)
         {
             foreach (var item in each.SoldItems)
-                Add(sold, Place(item, targets, known), item.Quantity);
+                Add(sold, Line(item, targets, known), item.Quantity);
             foreach (var item in each.WastedItems ?? [])
-                Add(wasted, Place(item, targets, known), item.Quantity);
+                Add(wasted, Line(item, targets, known), item.Quantity);
         }
-        var lines = sold.Select(s => new SaleLineInput(s.Key.Item, s.Key.Variant, s.Value))
-            .Concat(wasted.Select(w => new SaleLineInput(w.Key.Item, w.Key.Variant, w.Value, Voided: LineVoid.AfterKitchen)))
+        var lines = sold.Select(s => new SaleLineInput(s.Key.Item, s.Key.Variant, s.Value, AddOnIds: AddOnIdsOf(s.Key.AddOns)))
+            .Concat(wasted.Select(w => new SaleLineInput(w.Key.Item, w.Key.Variant, w.Value, AddOnIds: AddOnIdsOf(w.Key.AddOns), Voided: LineVoid.AfterKitchen)))
             .ToList();
 
         var warnings = new List<string>();
@@ -481,6 +502,30 @@ internal sealed class ReceiveZReportHandler(
         return (saleId, null, warnings);
     }
 
+    // A line as the sale takes it: its item and size, and its add-ons by number (sorted, as one key).
+    private static (int Item, int? Variant, string AddOns) Line(ZReportItem item, MenuTargets targets, SaleWriter.Menu known)
+    {
+        var (menuItem, variant) = Place(item, targets, known);
+        return (menuItem, variant, string.Join(',', AddOnsOf(item, targets).Order()));
+    }
+
+    private static IReadOnlyList<int> AddOnIdsOf(string key) =>
+        key.Length == 0 ? [] : key.Split(',').Select(int.Parse).ToList();
+
+    // Its add-ons' codes (A3), each an add-on on the menu.
+    private static IReadOnlyList<int> AddOnsOf(ZReportItem item, MenuTargets targets)
+    {
+        var ids = new List<int>();
+        foreach (var code in (item.AddOns ?? []).Select(c => c?.Trim()).Where(c => !string.IsNullOrEmpty(c)))
+        {
+            var (target, _, _) = targets.Find(code!);
+            if (target is not { Kind: RecipeTargetKind.AddOn } addOn)
+                throw new DomainException($"{code} on {item.ItemCode} is not an add-on on the menu.");
+            ids.Add(addOn.CatalogItemId);
+        }
+        return ids;
+    }
+
     // Each line on the menu, or the report refused naming every line that is not.
     private static void Place(ZReportInput report, MenuTargets targets, SaleWriter.Menu known)
     {
@@ -489,7 +534,7 @@ internal sealed class ReceiveZReportHandler(
         {
             try
             {
-                Place(item, targets, known);
+                Line(item, targets, known);
             }
             catch (DomainException ex)
             {
@@ -556,7 +601,7 @@ internal sealed class ReceiveZReportHandler(
 
     private async Task<IReadOnlyList<string>> WithoutRecipesAsync(IReadOnlyList<SaleLineInput> lines, SaleWriter.Menu known, CancellationToken cancellationToken)
     {
-        var items = lines.Select(l => new SoldItem(l.MenuItemId, l.VariantId, [], l.Quantity)).ToList();
+        var items = lines.Select(l => new SoldItem(l.MenuItemId, l.VariantId, l.AddOnIds ?? [], l.Quantity)).ToList();
         var (relevant, parts) = await recipes.ForSaleAsync(combos, items, cancellationToken);
         return items.Where(i => StockRequirements.For(i, relevant, parts).Count == 0)
             .Select(i => known.Items[i.MenuItemId] is var item && i.VariantId is { } v
@@ -586,7 +631,7 @@ internal sealed class ReceiveZReportHandler(
              (r.Warnings.Count > 0 ? $". {r.Warnings.Count} without a recipe." : "."),
     };
 
-    private static void Add(Dictionary<(int, int?), int> into, (int, int?) key, int quantity) =>
+    private static void Add<TKey>(Dictionary<TKey, int> into, TKey key, int quantity) where TKey : notnull =>
         into[key] = into.GetValueOrDefault(key) + quantity;
 
     private static string Day(DateOnly date) => date.ToString("d MMM yyyy", Invariant);
@@ -646,17 +691,25 @@ public static class PosEvents
 
     private static decimal? Optional(JsonElement element, string name) => Has(element, name) ? element.GetProperty(name).GetDecimal() : null;
 
-    // Lines of an item and size given once a channel (dine-in, takeaway, delivery, aggregators): one
-    // line for the day, their quantities together.
+    // Lines of an item, size and add-ons given once a channel (dine-in, takeaway, delivery,
+    // aggregators): one line for the day, their quantities together. Add-ons by code: "A3", or { code }.
     private static IReadOnlyList<ZReportItem> Items(JsonElement data, string name) =>
         data.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array
             ? list.EnumerateArray().Select(i => new ZReportItem(
                     Text(i, "itemCode") ?? (i.TryGetProperty("code", out var c) ? c.ToString() : string.Empty),
-                    (int)Number(i, "quantity"), Text(i, "size"), Text(i, "name"), Text(i, "reason")))
-                .GroupBy(i => (i.ItemCode, Size: i.Size?.Trim().ToUpperInvariant(), Reason: name == "waste" ? i.Reason : null))
+                    (int)Number(i, "quantity"), Text(i, "size"), Text(i, "name"), Text(i, "reason"), AddOnCodes(i)))
+                .GroupBy(i => (i.ItemCode, Size: i.Size?.Trim().ToUpperInvariant(), Reason: name == "waste" ? i.Reason : null,
+                    AddOns: string.Join(',', (i.AddOns ?? []).Order(StringComparer.OrdinalIgnoreCase))))
                 .Select(g => g.First() with { Quantity = g.Sum(i => i.Quantity) })
                 .ToList()
             : [];
+
+    private static IReadOnlyList<string>? AddOnCodes(JsonElement line) =>
+        line.TryGetProperty("addOns", out var addOns) && addOns.ValueKind == JsonValueKind.Array
+            ? addOns.EnumerateArray()
+                .Select(a => a.ValueKind == JsonValueKind.String ? a.GetString() : a.ValueKind == JsonValueKind.Object ? Text(a, "code") : null)
+                .OfType<string>().Where(code => code.Length > 0).ToList()
+            : null;
 
     private static JsonElement? Child(JsonElement element, string name) =>
         element.TryGetProperty(name, out var child) && child.ValueKind == JsonValueKind.Object ? child : null;

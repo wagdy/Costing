@@ -36,6 +36,12 @@ export interface MenuItem {
   addOnIds: number[];
   // A combo offer sold under this number: changed on Recipes → Combos & offers only.
   comboOfferId?: string | null;
+  // Where it is sold (the master menu: the POS, the delivery app), and how its add-ons are chosen:
+  // optional and any number, unless required (one at least) or single choice (one at most).
+  availableInPos?: boolean;
+  availableInDelivery?: boolean;
+  addOnsRequired?: boolean;
+  addOnsSingleChoice?: boolean;
 }
 
 export interface MenuAddOn {
@@ -44,7 +50,23 @@ export interface MenuAddOn {
   nameAr: string | null;
   price: number;
   isDeleted: boolean;
+  isAvailable?: boolean;
+  availableInPos?: boolean;
+  availableInDelivery?: boolean;
 }
+
+// An add-on offered now or off for a while, and where: the POS, the delivery app.
+export interface AddOnFlags {
+  isAvailable: boolean;
+  availableInPos: boolean;
+  availableInDelivery: boolean;
+}
+
+export const addOnFlags = (a?: Partial<MenuAddOn>): AddOnFlags => ({
+  isAvailable: a?.isAvailable ?? true,
+  availableInPos: a?.availableInPos ?? true,
+  availableInDelivery: a?.availableInDelivery ?? true,
+});
 
 export interface Menu {
   categories: MenuCategory[];
@@ -63,6 +85,10 @@ export interface MenuItemInput {
   isAvailable: boolean;
   sizes: { name: string; nameAr: string | null; price: number }[];
   addOnIds: number[];
+  availableInPos?: boolean;
+  availableInDelivery?: boolean;
+  addOnsRequired?: boolean;
+  addOnsSingleChoice?: boolean;
 }
 
 // A row of a sheet left out, and why.
@@ -281,12 +307,12 @@ export class MenuSalesApi {
     return this.http.post<MenuItem>(`/api/menu/items/${id}/restore`, {});
   }
 
-  addAddOn(name: string, nameAr: string | null, price: number): Observable<MenuAddOn> {
-    return this.http.post<MenuAddOn>('/api/menu/add-ons', { name, nameAr, price });
+  addAddOn(name: string, nameAr: string | null, price: number, flags: AddOnFlags = addOnFlags()): Observable<MenuAddOn> {
+    return this.http.post<MenuAddOn>('/api/menu/add-ons', { name, nameAr, price, ...flags });
   }
 
-  saveAddOn(id: number, name: string, nameAr: string | null, price: number): Observable<MenuAddOn> {
-    return this.http.put<MenuAddOn>(`/api/menu/add-ons/${id}`, { name, nameAr, price });
+  saveAddOn(id: number, name: string, nameAr: string | null, price: number, flags: AddOnFlags = addOnFlags()): Observable<MenuAddOn> {
+    return this.http.put<MenuAddOn>(`/api/menu/add-ons/${id}`, { name, nameAr, price, ...flags });
   }
 
   deleteAddOn(id: number): Observable<MenuAddOn> {

@@ -64,8 +64,22 @@ public sealed class MenuItem
     public bool IsPriceBasedOnAddons { get; private set; }
     public bool IsDeleted { get; private set; }
 
-    // The add-ons it can be sold with, by their numbers.
+    // The add-ons it can be sold with, by their numbers, in the order they are offered.
     public int[] AddOnIds { get; private set; } = [];
+
+    // Where it is sold (the master menu for the POS and the delivery app): both, unless taken off
+    // one. A channel it is not on shows it there as off the menu.
+    public bool AvailableInPos { get; private set; } = true;
+    public bool AvailableInDelivery { get; private set; } = true;
+
+    // How its add-ons are chosen: optional and any number of them (as the storefront always has),
+    // or one at least (Required), or one at most (SingleChoice).
+    public bool AddOnsRequired { get; private set; }
+    public bool AddOnsSingleChoice { get; private set; }
+
+    public void SetChannels(bool pos, bool delivery) => (AvailableInPos, AvailableInDelivery) = (pos, delivery);
+
+    public void SetAddOnRule(bool required, bool singleChoice) => (AddOnsRequired, AddOnsSingleChoice) = (required, singleChoice);
 
     // A combo offer sold under this number (ComboOffer): its name, price and availability are the
     // combo's, and its stock is its dishes'. Never changed on the Menu tab.
@@ -103,7 +117,8 @@ public sealed class MenuItem
 
     public void SetAvailable(bool available) => IsAvailable = available;
 
-    public void SetAddOns(IEnumerable<int> addOnIds) => AddOnIds = addOnIds.Distinct().Order().ToArray();
+    // As given: the first offered first.
+    public void SetAddOns(IEnumerable<int> addOnIds) => AddOnIds = addOnIds.Distinct().ToArray();
 
     // Its category renamed: the items keep the name the category goes by.
     public void MoveToCategory(string category) => Category = MenuText.Name(category, "its category");
@@ -179,6 +194,15 @@ public sealed class AddOn
     public string? NameAr { get; private set; }
     public decimal Price { get; private set; }
     public bool IsDeleted { get; private set; }
+
+    // Offered now (on, or off for a while), and where: the POS, the delivery app, both.
+    public bool IsAvailable { get; private set; } = true;
+    public bool AvailableInPos { get; private set; } = true;
+    public bool AvailableInDelivery { get; private set; } = true;
+
+    public void SetAvailable(bool available) => IsAvailable = available;
+
+    public void SetChannels(bool pos, bool delivery) => (AvailableInPos, AvailableInDelivery) = (pos, delivery);
 
     public void Change(string name, string? nameAr, decimal price)
     {

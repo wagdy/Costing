@@ -54,8 +54,9 @@ public class MenuSalesTests
         // Priced by its add-ons: no price of its own.
         item.Change("Mixed grill", null, "Grill", 300, isPriceBasedOnAddons: true);
         Assert.Equal(0, item.Price);
+        // Its add-ons in the order they are offered, each once.
         item.SetAddOns([3, 1, 3]);
-        Assert.Equal([1, 3], item.AddOnIds);
+        Assert.Equal([3, 1], item.AddOnIds);
 
         Assert.Throws<DomainException>(() => new MenuItem(0, "Nothing", null, "Pizza", 10, false));
         Assert.Contains("two sizes", Assert.Throws<DomainException>(() => item.SetVariants([("Big", null, 1), ("big", null, 2)])).Message);
