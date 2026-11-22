@@ -30,6 +30,37 @@ public sealed class PosLink : AggregateRoot
 
     public bool HasKey => KeyHash is not null;
 
+    // The other way: where Costing reads the branch's day live from the POS (its online mirror, or the
+    // restaurant's POS), and the key the POS gave for it (POS_LIVE_SUMMARY_API_KEY), kept encrypted
+    // (IHrKeyProtector: readable on this server alone), its last characters to tell which it is.
+    public const int MaxLiveUrlLength = 300;
+    public string? LiveUrl { get; private set; }
+    public string? LiveKeyProtected { get; private set; }
+    public string? LiveKeyHint { get; private set; }
+    public DateTime? LiveSetAtUtc { get; private set; }
+    public string? LiveSetBy { get; private set; }
+
+    public bool HasLive => LiveUrl is not null && LiveKeyProtected is not null;
+
+    // A key left out keeps the one there is; an address left out switches the live link off.
+    public void SetLive(string? url, string? protectedKey, string? hint, string by)
+    {
+        var trimmed = url?.Trim().TrimEnd('/');
+        if (!string.IsNullOrEmpty(trimmed)
+            && (trimmed.Length > MaxLiveUrlLength || !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")))
+            throw new DomainException("Enter the POS's address: https://your-pos.up.railway.app. · عنوان نقطة البيع.");
+        LiveUrl = string.IsNullOrEmpty(trimmed) ? null : trimmed;
+        if (protectedKey is not null)
+        {
+            LiveKeyProtected = protectedKey;
+            LiveKeyHint = hint is { Length: > HintLength } ? hint[^HintLength..] : hint;
+        }
+        if (LiveUrl is null)
+            (LiveKeyProtected, LiveKeyHint) = (null, null);
+        LiveSetAtUtc = DateTime.UtcNow;
+        LiveSetBy = by;
+    }
+
     // A new key: the one before stops working at once.
     public void SetKey(string hash, string hint, string by)
     {

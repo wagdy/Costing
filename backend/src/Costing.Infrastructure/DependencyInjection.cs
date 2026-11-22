@@ -131,6 +131,9 @@ public static class DependencyInjection
         services.AddScoped<BreakEvenService>();
         services.AddScoped<PurchaseSpendingService>();
         services.AddScoped<TreasuryService>();
+        // Reports → Live daily sales: the branch's day read live from its POS (docs: the POS's live-daily-summary).
+        services.AddScoped<LiveSalesService>();
+        services.AddHttpClient(LiveSalesService.ClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
         services.AddScoped<IntelligenceService>();
         services.AddScoped<BurdenedCostService>();
         services.AddScoped<DailyBreakEvenService>();

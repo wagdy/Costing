@@ -26,6 +26,12 @@ export interface PosIntegration {
   logs: PosSyncLog[];
   // With several branches, whose till the key is: each branch has its own.
   branch?: string | null;
+  // Where the branch's day is read live from (Reports → Live daily sales), and the key's last characters.
+  liveUrl?: string | null;
+  hasLiveKey?: boolean;
+  liveKeyHint?: string | null;
+  liveSetAtUtc?: string | null;
+  liveSetBy?: string | null;
 }
 
 // The key in full, this once.
@@ -46,5 +52,11 @@ export class PosIntegrationApi {
 
   newKey(): Observable<PosKey> {
     return this.http.post<PosKey>('/api/settings/pos-integration/key', {});
+  }
+
+  // The POS's address and its live summary key (POS_LIVE_SUMMARY_API_KEY), kept encrypted on the
+  // server; an empty key keeps the one there is, an empty address switches the live link off.
+  setLive(url: string | null, key: string | null): Observable<PosIntegration> {
+    return this.http.put<PosIntegration>('/api/settings/pos-integration/live', { url, key });
   }
 }

@@ -214,7 +214,7 @@ public class WorkbookTests
         // A new recipe's name is let stand.
         var item = data.DataValidations.Single(v => v.Ranges.Any(r => r.RangeAddress.FirstAddress.ColumnNumber == 1));
         Assert.Equal(XLErrorStyle.Information, item.ErrorStyle);
-        Assert.Empty(book.Worksheets.Where(w => w.Name.Contains("cost", StringComparison.OrdinalIgnoreCase)));
+        Assert.DoesNotContain(book.Worksheets, w => w.Name.Contains("cost", StringComparison.OrdinalIgnoreCase));
 
         var stream = new MemoryStream();
         book.SaveAs(stream);

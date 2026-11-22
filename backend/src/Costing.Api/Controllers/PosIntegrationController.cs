@@ -201,8 +201,16 @@ public sealed class PosIntegrationSettingsController(ISender sender) : Controlle
     public Task<PosIntegrationDto> Get([FromQuery] int logs = 200, CancellationToken cancellationToken = default) =>
         sender.Send(new GetPosIntegrationQuery(logs), cancellationToken);
 
+    // Where the branch's day is read live from (Reports → Live daily sales): the POS's address and the
+    // key it gave (POS_LIVE_SUMMARY_API_KEY), kept encrypted; an empty key keeps the one there is.
+    [HttpPut("live")]
+    public Task<PosIntegrationDto> SetLive(PosLiveRequest request, CancellationToken cancellationToken) =>
+        sender.Send(new SetPosLiveCommand(request.Url, request.Key, User.FindFirst(UserClaims.Name)?.Value ?? string.Empty), cancellationToken);
+
     // A new key, shown this once: the one before stops working.
     [HttpPost("key")]
     public Task<PosKeyDto> NewKey(CancellationToken cancellationToken) =>
         sender.Send(new GeneratePosKeyCommand(User.FindFirst(UserClaims.Name)?.Value ?? string.Empty), cancellationToken);
 }
+
+public sealed record PosLiveRequest(string? Url, string? Key);

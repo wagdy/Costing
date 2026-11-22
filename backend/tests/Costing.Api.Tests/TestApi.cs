@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -38,7 +39,8 @@ public sealed class TestApi : IAsyncDisposable
     public string? AccountantId { get; private set; }
 
     // `settings`: more of the API's settings, for a test that needs one.
-    public static Task<TestApi> StartAsync(IReadOnlyDictionary<string, string>? settings = null)
+    // services: the API's services changed for a test (another system's server as an HTTP handler, say).
+    public static Task<TestApi> StartAsync(IReadOnlyDictionary<string, string>? settings = null, Action<IServiceCollection>? services = null)
     {
         if (DatabaseServer is null)
             Assert.Skip("Set COSTING_TEST_DB to a PostgreSQL 15+ connection string (without Database=) to run the API tests.");
@@ -60,6 +62,8 @@ public sealed class TestApi : IAsyncDisposable
             web.UseSetting("Auth:FirstManager:Password", BossPassword);
             foreach (var (key, value) in settings ?? new Dictionary<string, string>())
                 web.UseSetting(key, value);
+            if (services is not null)
+                web.ConfigureTestServices(services);
             web.ConfigureLogging(logging => logging.ClearProviders());
         });
 

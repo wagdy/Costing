@@ -68,7 +68,7 @@ public class PeriodLockTests
         // The system itself: settings, users, the lock, the links.
         ["UpdateCompanySettingsCommand"] = "settings", ["UploadCompanyLogoCommand"] = "settings", ["RemoveCompanyLogoCommand"] = "settings",
         ["LockBooksCommand"] = "the lock", ["UnlockBooksCommand"] = "the lock", ["SetUserTabsCommand"] = "users",
-        ["GeneratePosKeyCommand"] = "the POS link", ["GenerateHrKeyCommand"] = "the HR link", ["SaveHrLinkCommand"] = "the HR link",
+        ["GeneratePosKeyCommand"] = "the POS link", ["SetPosLiveCommand"] = "the POS link", ["GenerateHrKeyCommand"] = "the HR link", ["SaveHrLinkCommand"] = "the HR link",
         ["RetryHrOutboxCommand"] = "the HR link", ["TestHrLinkCommand"] = "the HR link", ["SyncHrEmployeesCommand"] = "staff",
         ["EnsureCompanySettingsCommand"] = "settings",
         // The company's structure: its mode, branches and locations.

@@ -62,7 +62,9 @@ public sealed record PosSyncLogDto(
 
 // Branch: whose till the key is, with several branches (each has its own); none with one.
 public sealed record PosIntegrationDto(
-    bool HasKey, string? KeyHint, DateTime? KeyCreatedAtUtc, string? KeyCreatedBy, IReadOnlyList<PosSyncLogDto> Logs, string? Branch = null);
+    bool HasKey, string? KeyHint, DateTime? KeyCreatedAtUtc, string? KeyCreatedBy, IReadOnlyList<PosSyncLogDto> Logs, string? Branch = null,
+    // Where the branch's day is read live from (Reports → Live daily sales), and the key's last characters.
+    string? LiveUrl = null, bool HasLiveKey = false, string? LiveKeyHint = null, DateTime? LiveSetAtUtc = null, string? LiveSetBy = null);
 
 // The key in full, this once: the page shows it to be copied into the POS.
 public sealed record PosKeyDto(string Key, string KeyHint, DateTime CreatedAtUtc, string CreatedBy);
@@ -83,7 +85,28 @@ internal sealed class GetPosIntegrationHandler(
         var link = await links.GetAsync(cancellationToken);
         var logs = await journal.RecentAsync(Math.Clamp(request.Logs, 1, 1000), cancellationToken);
         var branch = await current.ScopeAsync(cancellationToken) is { } scope ? (await branches.GetByIdAsync(scope, cancellationToken))?.Name : null;
-        return new PosIntegrationDto(link.HasKey, link.KeyHint, link.KeyCreatedAtUtc, link.KeyCreatedBy, logs.Select(PosSyncLogDto.From).ToList(), branch);
+        return new PosIntegrationDto(link.HasKey, link.KeyHint, link.KeyCreatedAtUtc, link.KeyCreatedBy, logs.Select(PosSyncLogDto.From).ToList(), branch,
+            link.LiveUrl, link.LiveKeyProtected is not null, link.LiveKeyHint, link.LiveSetAtUtc, link.LiveSetBy);
+    }
+}
+
+// Settings → POS integration → Live daily sales: where the branch's POS serves its day
+// (GET /api/integrations/live-daily-summary) and the key it gave (POS_LIVE_SUMMARY_API_KEY). The key
+// is kept encrypted, never shown again; left empty, the one there is stays.
+public sealed record SetPosLiveCommand(string? Url, string? Key, string StaffName) : IRequest<PosIntegrationDto>;
+
+internal sealed class SetPosLiveHandler(IPosLinkStore links, IHrKeyProtector protector, IUnitOfWork unitOfWork, ISender sender)
+    : IRequestHandler<SetPosLiveCommand, PosIntegrationDto>
+{
+    public async Task<PosIntegrationDto> Handle(SetPosLiveCommand request, CancellationToken cancellationToken)
+    {
+        var link = await links.GetAsync(cancellationToken);
+        var key = request.Key?.Trim();
+        if (!string.IsNullOrEmpty(request.Url) && string.IsNullOrEmpty(key) && link.LiveKeyProtected is null)
+            throw new Costing.Domain.Common.DomainException("Paste the POS's live summary key (POS_LIVE_SUMMARY_API_KEY). · مفتاح نقطة البيع.");
+        link.SetLive(request.Url, string.IsNullOrEmpty(key) ? null : protector.Protect(key), string.IsNullOrEmpty(key) ? null : key, request.StaffName);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return await sender.Send(new GetPosIntegrationQuery(50), cancellationToken);
     }
 }
 

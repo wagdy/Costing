@@ -19,6 +19,11 @@ internal sealed class PosLinkConfiguration : IEntityTypeConfiguration<PosLink>
         builder.Property(l => l.KeyHint).HasMaxLength(PosLink.HintLength + 4);
         builder.Property(l => l.KeyCreatedBy).HasMaxLength(200);
         builder.Ignore(l => l.HasKey);
+        builder.Property(l => l.LiveUrl).HasMaxLength(PosLink.MaxLiveUrlLength);
+        builder.Property(l => l.LiveKeyProtected).HasMaxLength(1000);
+        builder.Property(l => l.LiveKeyHint).HasMaxLength(PosLink.HintLength + 4);
+        builder.Property(l => l.LiveSetBy).HasMaxLength(200);
+        builder.Ignore(l => l.HasLive);
     }
 }
 

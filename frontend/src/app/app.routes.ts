@@ -236,7 +236,9 @@ const costingChildren: Routes = [
     canActivate: [costingTabGuard('Reports')],
     loadComponent: () => import('./features/costing/costing-reports-shell').then((m) => m.CostingReportsShell),
     children: [
-      { path: '', pathMatch: 'full', redirectTo: 'spending' },
+      { path: '', pathMatch: 'full', redirectTo: 'live' },
+      // Live daily sales & cash flow: the branch's day read live from its POS.
+      { path: 'live', loadComponent: () => import('./features/costing/live-sales-page').then((m) => m.LiveSalesPage) },
       { path: 'spending', loadComponent: () => import('./features/costing/spending-page').then((m) => m.SpendingPage) },
       { path: 'treasury', loadComponent: () => import('./features/costing/treasury-page').then((m) => m.TreasuryPage) },
       { path: 'theoretical', loadComponent: () => import('./features/costing/theoretical-page').then((m) => m.TheoreticalPage) },

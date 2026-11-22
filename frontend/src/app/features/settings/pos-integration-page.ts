@@ -1,5 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
@@ -30,7 +31,7 @@ const outcomeLabels: Record<PosSyncOutcome, { en: string; ar: string; tone: stri
 // menu read, the link tested, a wrong key.
 @Component({
   selector: 'app-pos-integration-page',
-  imports: [DatePipe, MatButtonModule, MatIconModule, MatProgressBarModule, MatTooltipModule, SubNav],
+  imports: [FormsModule, DatePipe, MatButtonModule, MatIconModule, MatProgressBarModule, MatTooltipModule, SubNav],
   template: `
     <header class="head">
       <h1>POS integration <span class="inline-ar">ربط نقطة البيع</span></h1>
@@ -89,6 +90,22 @@ const outcomeLabels: Record<PosSyncOutcome, { en: string; ar: string; tone: stri
       </ul>
     </section>
 
+    <section class="card" aria-labelledby="live-title">
+      <h2 id="live-title"><mat-icon>monitoring</mat-icon> Live daily sales <span class="inline-ar">المبيعات اللحظية</span></h2>
+      <p class="muted">Reports → Live daily sales reads this branch's day from its POS, server to server: the POS's address (its online mirror,
+        e.g. <code>https://your-pos.up.railway.app</code>) and the key it was given (<code>POS_LIVE_SUMMARY_API_KEY</code>). The key is kept
+        encrypted here and never shown again. <span class="inline-ar">عنوان نقطة البيع ومفتاح الملخص اللحظي.</span></p>
+      <div class="live-form">
+        <label>POS address · العنوان<input [(ngModel)]="liveUrl" type="url" placeholder="https://your-pos.up.railway.app" aria-label="POS address" /></label>
+        <label>Key · المفتاح<input [(ngModel)]="liveKey" type="password" autocomplete="off" aria-label="Live summary key"
+            [placeholder]="state()?.hasLiveKey ? 'Kept (…' + state()?.liveKeyHint + '): leave empty to keep it' : 'POS_LIVE_SUMMARY_API_KEY'" /></label>
+        <button mat-flat-button (click)="saveLive()" [disabled]="busy()"><mat-icon>save</mat-icon> Save · حفظ</button>
+      </div>
+      @if (state()?.liveUrl) {
+        <p class="muted">Linked to <code>{{ state()?.liveUrl }}</code>@if (state()?.liveSetBy) { · by {{ state()?.liveSetBy }} }.</p>
+      }
+    </section>
+
     <section class="card" aria-labelledby="log-title">
       <div class="log-head">
         <h2 id="log-title"><mat-icon>sync</mat-icon> Sync log <span class="inline-ar">سجل المزامنة</span></h2>
@@ -130,6 +147,10 @@ const outcomeLabels: Record<PosSyncOutcome, { en: string; ar: string; tone: stri
   `,
   styleUrl: '../shared/pages.scss',
   styles: `
+    .live-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+    .live-form label { display: grid; gap: 4px; flex: 1 1 240px; font-size: 13px; color: var(--app-slate-600, #475569); }
+    .live-form input { height: 40px; padding: 0 12px; border: 1px solid var(--app-slate-300, #cbd5e1); border-radius: 10px; font: inherit; }
+
     .head h1 {
       margin: 0 0 8px;
       font: var(--mat-sys-headline-small);
@@ -297,6 +318,22 @@ export class PosIntegrationPage implements OnInit, OnDestroy {
     return l.outcome === 'Refused' || l.outcome === 'Unauthorized' || l.outcome === 'Failed';
   }
 
+  protected liveUrl = '';
+  protected liveKey = '';
+
+  protected async saveLive(): Promise<void> {
+    this.busy.set(true);
+    try {
+      this.state.set(await firstValueFrom(this.api.setLive(this.liveUrl.trim() || null, this.liveKey.trim() || null)));
+      this.liveKey = '';
+      this.notify.info(this.liveUrl.trim() ? 'The live daily sales link is saved. · تم الحفظ' : 'The live link is off.');
+    } catch (error) {
+      this.notify.error(error, errorMessage(error, 'The live link could not be saved.'));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
   protected async newKey(): Promise<void> {
     if (this.state()?.hasKey && !confirm('Make a new key? The POS stops connecting until the new key is pasted into it. · سيتوقف المفتاح الحالي.')) {
       return;
@@ -325,7 +362,10 @@ export class PosIntegrationPage implements OnInit, OnDestroy {
   protected async load(showProgress = true): Promise<void> {
     if (showProgress) this.loading.set(true);
     try {
-      this.state.set(await firstValueFrom(this.api.get()));
+      const state = await firstValueFrom(this.api.get());
+      // The address as saved, unless it is being typed.
+      if (!this.state() || this.liveUrl === (this.state()?.liveUrl ?? '')) this.liveUrl = state.liveUrl ?? '';
+      this.state.set(state);
     } catch (error) {
       if (showProgress) this.notify.error(error, errorMessage(error, 'The POS integration could not be loaded.'));
     } finally {

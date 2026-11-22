@@ -28,7 +28,11 @@ HR system needed beside it. Bilingual (English and Arabic, right-to-left) throug
 - **Financials**: the safe, its funding, the day's takings (gross, with the tax in them taken off
   at the tax rate), expense vouchers, what suppliers are owed and paid, the staff the safe pays and
   their advances and salaries, and the tax and service settings.
-- **Reports**: spending by category, theoretical cost, variance against the counts, KPIs (food
+- **Reports**: live daily sales & cash flow (the branch's day read live from its POS: the key
+  figures against yesterday and last week, the money's flow from gross sales to the net cash left,
+  payments, channels, hour by hour, items with their estimated food cost, every expense of the day
+  once whether the POS or Costing recorded it, alerts, print and CSV; the last snapshot when the POS
+  is out of reach), spending by category, theoretical cost, variance against the counts, KPIs (food
   cost, labour cost, prime cost) and break-even.
 - **Approvals**: deletes, voids and corrections asked for by anyone but a manager wait for a
   manager's approval.
@@ -39,7 +43,9 @@ HR system needed beside it. Bilingual (English and Arabic, right-to-left) throug
   Settings → POS Integration (kept only as its hash): it becomes the day's sales summary, its
   stock taken by the recipes and what was voided after the kitchen as waste, and the day's
   takings. Sent again it changes nothing; corrected, it replaces what it made; a day entered by hand
-  is left alone. The POS reads the menu from here too, and every call is in the sync log.
+  is left alone. The POS reads the menu from here too, and every call is in the sync log. The other
+  way, Costing reads the branch's day live from the POS (`GET /api/integrations/live-daily-summary`,
+  its address and `POS_LIVE_SUMMARY_API_KEY` on the same screen, the key kept encrypted).
 - **HR link** (optional, off by default): linked on Settings → HR Integration with an address and
   a key each way, the staff come from the HR & Payroll system; each advance paid out of the safe
   (with its signed receipt) and each till shortage or staff charge goes onto their pay there; the
