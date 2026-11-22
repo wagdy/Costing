@@ -75,7 +75,7 @@ describe('the live daily sales dashboard', () => {
     expect(kpis[0]).toContain('+12.4% ▲ vs yesterday');
     expect(kpis[0]).toContain('-4.1% ▼ vs last week');
     expect(kpis[2]).toContain('2');
-    expect(kpis[3]).toContain('VAT · الضريبة (14%)');
+    expect(kpis[3]).toContain('VAT 14% & service 12%');
     expect(text(el.querySelector('.alerts')!)).toContain('above the 30% target');
     expect(el.querySelector('app-money-flow')).not.toBeNull();
     expect([...el.querySelectorAll('.top .name')].map(text)).toEqual(['Burger', 'Cola']);
@@ -120,13 +120,13 @@ describe('the money flow chart', () => {
     fixture.componentRef.setInput('flow', flow);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    const labels = [...el.querySelectorAll('.node .label')].map(text);
+    const labels = [...el.querySelectorAll('.node .label:not(.ar)')].map(text);
     // Wallet is nothing today: not drawn.
     expect(labels).toEqual([
-      'Gross sales · إجمالي المبيعات', 'Voids · الإلغاءات', 'Discounts · الخصومات', 'Net sales · صافي المبيعات', 'Service · الخدمة', 'VAT · الضريبة',
-      'Total collected · إجمالي التحصيل', 'Cash · كاش', 'Visa / card · فيزا', 'Delivery apps · تطبيقات التوصيل', 'Credit (staff) · آجل',
-      'Daily expenses · المصروفات اليومية', 'Net cash left · صافي الكاش المتبقي',
+      'Gross sales', 'Voids', 'Discounts', 'Net sales', 'Service', 'VAT', 'Total collected', 'Cash', 'Visa / card', 'Delivery apps', 'Credit (staff)',
+      'Daily expenses', 'Net cash left',
     ]);
+    expect(text(el.querySelectorAll('.node .label.ar')[0])).toBe('إجمالي المبيعات');
     expect(el.querySelectorAll('.link').length).toBe(12);
 
     (el.querySelectorAll<SVGGElement>('.node')[7]).dispatchEvent(new Event('click'));

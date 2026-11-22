@@ -96,7 +96,7 @@ const RefreshEvery = 15_000;
           <span class="muted">running {{ k.openChecksTotal | money: 0 }}</span>
         </div>
         <div class="kpi">
-          <span class="k">VAT · الضريبة ({{ k.vatPercent }}%) &amp; service · الخدمة ({{ k.servicePercent }}%)</span>
+          <span class="k">VAT {{ k.vatPercent }}% &amp; service {{ k.servicePercent }}% <span class="ar" dir="rtl">الضريبة والخدمة</span></span>
           <strong>{{ k.vat | money: 0 }} <small>VAT</small></strong>
           <span class="muted">{{ k.service | money: 0 }} service</span>
         </div>
@@ -276,7 +276,7 @@ const RefreshEvery = 15_000;
     .sub { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0; }
     .actions { display: flex; flex-wrap: wrap; gap: 6px; }
     .muted { color: var(--app-slate-500, #64748b); }
-    .ar { margin-inline-start: 4px; font-size: 0.9em; opacity: 0.75; }
+    .ar { margin-inline-start: 4px; font-size: 0.9em; opacity: 0.75; unicode-bidi: isolate; }
     .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--app-slate-100, #f1f5f9); font-size: 13px; font-weight: 600; }
     .pill mat-icon { width: 16px; height: 16px; font-size: 16px; }
     .pill.live { background: #dcfce7; color: #166534; }

@@ -37,10 +37,12 @@ interface PlacedLink extends FlowLink {
   color: string;
 }
 
+// The bars span Width; every label sits to the right of its bar, the last column's in the margin.
 const Width = 1000;
-const Height = 440;
+const LabelRoom = 220;
+const Height = 540;
 const NodeWidth = 14;
-const Gap = 14;
+const Gap = 46;
 const Columns = 5;
 
 // The reference palette's categorical slots (the same as the spending pies), and a neutral for the totals.
@@ -64,7 +66,7 @@ const Colors = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="frame">
-      <svg [attr.viewBox]="'0 0 ' + width + ' ' + height" role="img" [attr.aria-label]="describe()" preserveAspectRatio="xMidYMid meet">
+      <svg [attr.viewBox]="'0 0 ' + (width + labelRoom) + ' ' + placed().height" role="img" [attr.aria-label]="describe()" preserveAspectRatio="xMidYMid meet">
         @for (l of placed().links; track l.from + l.to) {
           <path class="link" [attr.d]="l.path" [attr.stroke]="l.color" [attr.stroke-width]="l.width"
             [class.dim]="active() && active() !== l.from && active() !== l.to" [class.lit]="active() === l.from || active() === l.to">
@@ -76,8 +78,10 @@ const Colors = {
             (focus)="active.set(n.key)" (blur)="active.set(null)" (click)="active.set(active() === n.key ? null : n.key)"
             [class.dim]="active() && active() !== n.key && !linked(n.key)">
             <rect [attr.x]="n.x" [attr.y]="n.y" [attr.width]="nodeWidth" [attr.height]="n.h" [attr.fill]="n.color" rx="4" />
-            <text [attr.x]="labelX(n)" [attr.y]="n.y + n.h / 2 - 7" [attr.text-anchor]="n.column === lastColumn ? 'end' : 'start'" class="label">{{ n.en }} · {{ n.ar }}</text>
-            <text [attr.x]="labelX(n)" [attr.y]="n.y + n.h / 2 + 10" [attr.text-anchor]="n.column === lastColumn ? 'end' : 'start'" class="amount">
+            <!-- Three short lines beside the bar: English, Arabic, the amount and its share. -->
+            <text [attr.x]="labelX(n)" [attr.y]="n.y + n.h / 2 - 20" class="label">{{ n.en }}</text>
+            <text [attr.x]="labelX(n)" [attr.y]="n.y + n.h / 2 + 2" class="label ar">{{ n.ar }}</text>
+            <text [attr.x]="labelX(n)" [attr.y]="n.y + n.h / 2 + 24" class="amount">
               {{ money(n.value) }}@if (share(n); as s) { <tspan class="pct"> · {{ s }}</tspan> }
             </text>
           </g>
@@ -93,14 +97,15 @@ const Colors = {
   styles: `
     :host { display: block; }
     .frame { overflow-x: auto; }
-    svg { display: block; width: 100%; min-width: 720px; height: auto; }
+    svg { display: block; width: 100%; min-width: 600px; height: auto; }
     .link { fill: none; stroke-opacity: 0.28; transition: stroke-opacity 120ms ease; }
     .link.lit { stroke-opacity: 0.6; }
     .link.dim { stroke-opacity: 0.08; }
     .node { cursor: pointer; outline: none; transition: opacity 120ms ease; }
     .node.dim { opacity: 0.35; }
-    .label { font-size: 13px; font-weight: 600; fill: var(--app-slate-900, #0f172a); }
-    .amount { font-size: 12.5px; fill: var(--app-slate-600, #475569); font-variant-numeric: tabular-nums; }
+    .label { font-size: 20px; font-weight: 600; fill: var(--app-slate-900, #0f172a); }
+    .label.ar { font-size: 18px; font-weight: 500; fill: var(--app-slate-600, #475569); unicode-bidi: plaintext; }
+    .amount { font-size: 19px; fill: var(--app-slate-600, #475569); font-variant-numeric: tabular-nums; }
     .pct { fill: var(--app-slate-500, #64748b); }
     .detail { margin: 6px 0 0; font-size: 14px; }
     .muted { color: var(--app-slate-500, #64748b); }
@@ -111,9 +116,8 @@ export class MoneyFlow {
   readonly flow = input.required<LiveFlow>();
 
   protected readonly width = Width;
-  protected readonly height = Height;
+  protected readonly labelRoom = LabelRoom;
   protected readonly nodeWidth = NodeWidth;
-  protected readonly lastColumn = Columns - 1;
   protected readonly active = signal<string | null>(null);
 
   private readonly graph = computed(() => {
@@ -134,7 +138,7 @@ export class MoneyFlow {
       { key: 'credit', en: 'Credit (staff)', ar: 'آجل', value: f.credit, column: 3, color: Colors.credit, of: 'collected' },
       { key: 'expenses', en: 'Daily expenses', ar: 'المصروفات اليومية', value: expenses, column: 4, color: Colors.loss, of: 'cash' },
       { key: 'remain', en: 'Net cash left', ar: 'صافي الكاش المتبقي', value: Math.max(f.netCash, 0), column: 4, color: Colors.remain, of: 'cash' },
-    ].filter((n) => n.value > 0 || ['gross', 'net', 'collected', 'cash', 'remain'].includes(n.key));
+    ].filter((n) => n.value > 0 || ['gross', 'net', 'collected'].includes(n.key));
     const links: FlowLink[] = [
       { from: 'gross', to: 'voids', value: f.voids },
       { from: 'gross', to: 'discounts', value: f.discounts },
@@ -159,13 +163,13 @@ export class MoneyFlow {
     const { nodes, links } = this.graph();
     const columns = Array.from({ length: Columns }, (_, c) => nodes.filter((n) => n.column === c));
     const tallest = Math.max(1, ...columns.map((col) => col.reduce((sum, n) => sum + n.value, 0)));
-    const room = Math.max(...columns.map((col) => Height - 20 - Gap * Math.max(0, col.length - 1)));
+    const room = Math.max(...columns.map((col) => Height - 90 - Gap * Math.max(0, col.length - 1)));
     const scale = room / tallest;
     const step = (Width - NodeWidth) / (Columns - 1);
     const placedNodes: PlacedNode[] = [];
     for (const col of columns) {
       const used = col.reduce((sum, n) => sum + Math.max(n.value * scale, 2), 0) + Gap * Math.max(0, col.length - 1);
-      let y = Math.max(10, (Height - used) / 2);
+      let y = Math.max(40, (Height - used) / 2);
       for (const n of col) {
         const h = Math.max(n.value * scale, 2);
         placedNodes.push({ ...n, x: n.column * step, y, h });
@@ -188,13 +192,15 @@ export class MoneyFlow {
       const mid = (x0 + x1) / 2;
       return { ...l, width, color: b.key === 'collected' || b.key === 'net' ? a.color : b.color, path: `M${x0},${y0} C${mid},${y0} ${mid},${y1} ${x1},${y1}` };
     });
-    return { nodes: placedNodes, links: placedLinks };
+    // As tall as the lowest label needs (a small step at the very bottom has its three lines below its middle).
+    const height = Math.max(Height, ...placedNodes.map((n) => n.y + n.h / 2 + 40));
+    return { nodes: placedNodes, links: placedLinks, height };
   });
 
   protected readonly activeNode = computed(() => this.graph().nodes.find((n) => n.key === this.active()) ?? null);
 
   protected labelX(n: PlacedNode): number {
-    return n.column === this.lastColumn ? n.x - 8 : n.x + NodeWidth + 8;
+    return n.x + NodeWidth + 8;
   }
 
   protected linked(key: string): boolean {
