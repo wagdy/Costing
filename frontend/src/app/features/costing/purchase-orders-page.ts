@@ -15,13 +15,14 @@ import { Approvals, pendingLabel } from './approvals';
 import { InfoTip } from './info-tip';
 import { PurchaseOrderActions } from './purchase-order-actions';
 import { statusPills, termsLabels } from './purchase-orders';
+import { Pager, PageSize, pageOf } from '../shared/pager';
 
 // Purchase orders (أوامر الشراء) on Purchases: every order newest first, found by number, supplier or
 // who wrote it, filtered by where it stands and by supplier; each opens on its own page, where it is
 // printed, copied for the supplier and received against an invoice.
 @Component({
   selector: 'app-purchase-orders-page',
-  imports: [DatePipe, DecimalPipe, FilterSelect, InfoTip, MatButtonModule, MatIconModule, MatProgressBarModule, MoneyPipe, RouterLink, SearchField],
+  imports: [DatePipe, DecimalPipe, FilterSelect, InfoTip, MatButtonModule, MatIconModule, MatProgressBarModule, MoneyPipe, Pager, RouterLink, SearchField],
   template: `
     <div class="toolbar smart">
       <app-search-field [(value)]="search" placeholder="PO number, supplier or who wrote it · رقم الأمر أو المورد" />
@@ -60,7 +61,7 @@ import { statusPills, termsLabels } from './purchase-orders';
             </tr>
           </thead>
           <tbody>
-            @for (o of shown(); track o.id) {
+            @for (o of paged(); track o.id) {
               @let asked = approvals.pendingFor(o.id);
               <tr class="clickable" (click)="open(o)" [class.cancelled]="o.status === 'Cancelled'">
                 <td class="code"><a [routerLink]="['/costing/purchases/orders', o.id]" (click)="$event.stopPropagation()">{{ o.poNumber }}</a></td>
@@ -99,6 +100,7 @@ import { statusPills, termsLabels } from './purchase-orders';
           </tbody>
         </table>
       </div>
+      <app-pager [page]="pageNumber()" [pageSize]="pageSize" [total]="shown().length" (go)="pageNumber.set($event)" />
       <p class="muted small">
         Received against the supplier’s invoices on New invoice or the Daily batch: each item matched to the order (<a routerLink="/costing/intelligence/orders">order planner</a>).
       </p>
@@ -228,6 +230,10 @@ export class PurchaseOrdersPage {
     this.orders().filter((o) => (!this.supplier() || o.supplierId === this.supplier()) && smartMatch(this.search(), o.poNumber, o.supplier, o.createdBy)),
   );
   protected readonly shown = computed(() => this.matching().filter((o) => !this.status() || o.status === this.status()));
+  // 25 a page.
+  protected readonly pageNumber = signal(1);
+  protected readonly pageSize = PageSize;
+  protected readonly paged = computed(() => pageOf(this.shown(), this.pageNumber(), PageSize));
 
   protected readonly supplierOptions = computed<FilterOption[]>(() => {
     const by = new Map<string, { name: string; count: number }>();

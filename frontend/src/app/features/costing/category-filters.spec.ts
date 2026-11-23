@@ -42,14 +42,24 @@ describe('raw materials by category', () => {
       providers: [
         {
           provide: CostingApi,
-          useValue: {
-            materials: () =>
-              of([
-                material({ id: 'milk', name: 'Milk', category: 'Dairy', categoryId: 'dairy' }),
-                material({ id: 'beef', name: 'Beef mince', category: 'Meat', categoryId: 'meat' }),
-                material({ id: 'cheese', name: 'Cheddar', category: 'Dairy', categoryId: 'dairy' }),
-              ]),
-          },
+          // The server's directory and pages over three materials.
+          useValue: (() => {
+            const all = [
+              material({ id: 'milk', name: 'Milk', category: 'Dairy', categoryId: 'dairy' }),
+              material({ id: 'beef', name: 'Beef mince', category: 'Meat', categoryId: 'meat' }),
+              material({ id: 'cheese', name: 'Cheddar', category: 'Dairy', categoryId: 'dairy' }),
+            ];
+            return {
+              materialDirectory: () =>
+                of({ total: 3, stockValue: 0, categories: [{ id: 'dairy', name: 'Dairy', count: 2, stockValue: 0, needReorder: 0 }, { id: 'meat', name: 'Meat', count: 1, stockValue: 0, needReorder: 0 }] }),
+              materialPage: (q: { categoryId?: string | null; search?: string }) => {
+                const items = all
+                  .filter((m) => (!q.categoryId || m.categoryId === q.categoryId) && (!q.search || m.name.toLowerCase().includes(q.search.toLowerCase())))
+                  .sort((a, b) => a.name.localeCompare(b.name));
+                return of({ items, total: items.length, page: 1, pageSize: 25, stockValue: 0, units: {}, stations: {} });
+              },
+            };
+          })(),
         },
         { provide: Approvals, useValue: approvals },
         { provide: MatDialog, useValue: { open: vi.fn() } },
@@ -65,21 +75,25 @@ describe('raw materials by category', () => {
   it('offers the stock categories the materials are in, with how many, and shows one at a time', async () => {
     const { fixture, el, page } = await render();
 
-    expect(page['categories']()).toEqual([
-      { id: 'dairy', name: 'Dairy', count: 2 },
-      { id: 'meat', name: 'Meat', count: 1 },
-    ]);
+    // Opened on the categories, with how many each holds; no rows yet.
+    expect(page['categoryFilters']().map((o: { label: string; count: number }) => `${o.label} ${o.count}`)).toEqual(['All · الكل 3', 'Dairy 2', 'Meat 1']);
     expect(page['category']()).toBe('');
-    expect(page['shown']().length).toBe(3);
+    expect(page['shown']().length).toBe(0);
 
-    page['category'].set('dairy');
+    page['openCategory']('dairy');
+    fixture.detectChanges();
+    await fixture.whenStable();
     fixture.detectChanges();
     // By name, as the list starts.
     expect([...el.querySelectorAll('tbody tr')].map((r) => text(r.querySelectorAll('td')[1]))).toEqual(['Cheddar', 'Milk']);
 
-    // With the search as well.
+    // The search finds it in every category.
     page['search'].set('ched');
-    expect(page['shown']().map((m: MaterialCost) => m.name)).toEqual(['Cheddar']);
+    await vi.waitFor(async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(page['shown']().map((m: MaterialCost) => m.name)).toEqual(['Cheddar']);
+    });
   });
 });
 

@@ -300,7 +300,8 @@ export class PosIntegrationPage implements OnInit, OnDestroy {
   protected readonly shown = computed(() => (this.state()?.logs ?? []).filter((l) => this.matches(l, this.filter())));
 
   // The log comes in as the POS calls: looked at again every 20 seconds while the page is open.
-  private readonly timer = setInterval(() => void this.load(false), 20_000);
+  // Only while the page is seen: a hidden tab asks nothing.
+  private readonly timer = setInterval(() => document.visibilityState === 'visible' && void this.load(false), 20_000);
 
   ngOnInit(): void {
     void this.load();

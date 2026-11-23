@@ -784,6 +784,11 @@ public sealed class InvoiceStore : IPurchaseInvoiceRepository, IPurchaseAttachme
     public void Remove(PurchaseInvoice draft) => _invoices.Remove(draft);
     public Task<IReadOnlyList<PurchaseInvoice>> GetByStatusAsync(PurchaseInvoiceStatus status, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<PurchaseInvoice>>(_invoices.Where(i => i.Status == status).ToList());
+    public Task<IReadOnlyList<PurchaseInvoice>> GetByStatusAsync(
+        PurchaseInvoiceStatus status, DateOnly from, DateOnly to, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<PurchaseInvoice>>(_invoices.Where(i => i.Status == status && (i.InvoiceDate is { } d
+            ? d >= from && d <= to
+            : (i.PostedAtUtc ?? i.CreatedAtUtc) >= fromUtc && (i.PostedAtUtc ?? i.CreatedAtUtc) < toUtc)).ToList());
     public Task<IReadOnlyDictionary<Guid, SupplierUse>> GetSupplierUseAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyDictionary<Guid, SupplierUse>>(_invoices.Where(i => i.SupplierId != null).GroupBy(i => i.SupplierId!.Value)
             .ToDictionary(g => g.Key, g => new SupplierUse(

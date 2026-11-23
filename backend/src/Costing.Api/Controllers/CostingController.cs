@@ -27,6 +27,27 @@ public sealed class CostingController(
     public Task<IReadOnlyList<MaterialCostDto>> GetMaterials(CancellationToken cancellationToken) =>
         costing.GetMaterialsAsync(cancellationToken);
 
+    // The Raw materials screen a category and a page at a time: the directory it opens on (each
+    // category with its count and stock value), then a page of the category, search and filters.
+    [HttpGet("materials/directory")]
+    [CostingTab(CostingTabs.Materials)]
+    public Task<MaterialDirectory> GetMaterialDirectory(CancellationToken cancellationToken) => costing.GetMaterialDirectoryAsync(cancellationToken);
+
+    [HttpGet("materials/page")]
+    [CostingTab(CostingTabs.Materials)]
+    public Task<MaterialPage> GetMaterialPage(
+        [FromQuery] Guid? categoryId, [FromQuery] Costing.Domain.RawMaterials.UnitOfMeasure? unit, [FromQuery] string? station, [FromQuery] string? search,
+        [FromQuery] string? sort, [FromQuery] bool descending, [FromQuery] int? page, [FromQuery] int? pageSize, CancellationToken cancellationToken) =>
+        costing.GetMaterialPageAsync(new MaterialFilter(categoryId, unit, station, search), sort, descending, page, pageSize, cancellationToken);
+
+    // Every material the same filter finds, by id: for a change to all of them at once.
+    [HttpGet("materials/ids")]
+    [CostingTab(CostingTabs.Materials)]
+    public Task<IReadOnlyList<Guid>> GetMaterialIds(
+        [FromQuery] Guid? categoryId, [FromQuery] Costing.Domain.RawMaterials.UnitOfMeasure? unit, [FromQuery] string? station, [FromQuery] string? search,
+        CancellationToken cancellationToken) =>
+        costing.GetMaterialIdsAsync(new MaterialFilter(categoryId, unit, station, search), cancellationToken);
+
     // A material's purchase history card (كارت الصنف): each invoice line that bought it, to check
     // against the paper invoices.
     [HttpGet("materials/{materialId:guid}/purchases")]
@@ -66,8 +87,8 @@ public sealed class CostingController(
     // Every dish, size and add-on with its cost per portion and food cost %.
     [HttpGet("menu")]
     [CostingTab(CostingTabs.Recipes | CostingTabs.Menu | CostingTabs.Reports)]
-    public Task<IReadOnlyList<RecipeCostCard>> GetMenuCosts(CancellationToken cancellationToken) =>
-        costing.GetMenuCostsAsync(cancellationToken);
+    public async Task<IReadOnlyList<RecipeCostCard>> GetMenuCosts([FromQuery] bool summary, CancellationToken cancellationToken) =>
+        Summarized(await costing.GetMenuCostsAsync(cancellationToken), summary);
 
     // The Recipe Costing Template for one dish, size or add-on.
     [HttpGet("recipe-card")]
@@ -79,8 +100,13 @@ public sealed class CostingController(
     // Every recipe, on the menu or off it; the deleted ones too when asked for.
     [HttpGet("recipes")]
     [CostingTab(CostingTabs.Recipes | CostingTabs.Menu | CostingTabs.Reports)]
-    public Task<IReadOnlyList<RecipeCostCard>> GetRecipes([FromQuery] bool includeDeleted, CancellationToken cancellationToken) =>
-        costing.GetRecipesAsync(includeDeleted, cancellationToken);
+    public async Task<IReadOnlyList<RecipeCostCard>> GetRecipes([FromQuery] bool includeDeleted, [FromQuery] bool summary, CancellationToken cancellationToken) =>
+        Summarized(await costing.GetRecipesAsync(includeDeleted, cancellationToken), summary);
+
+    // For a list (summary): each card without its ingredient lines, which only a recipe's own card
+    // shows; every figure worked out from them stays.
+    private static IReadOnlyList<RecipeCostCard> Summarized(IReadOnlyList<RecipeCostCard> cards, bool summary) =>
+        summary ? cards.Select(c => c with { Lines = [] }).ToList() : cards;
 
     // The combo offers (العروض المجمعة) and what each costs, by its dishes, against its price.
     [HttpGet("combos")]

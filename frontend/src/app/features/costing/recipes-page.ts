@@ -31,6 +31,8 @@ import { SheetImportData, SheetImportDialog } from './sheet-import-dialog';
 import { FilterOption, FilterSelect } from '../shared/filter-select';
 import { SearchField } from '../shared/search-field';
 import { SortOption, SortState, smartMatch } from '../shared/smart-search';
+import { Pager, PageSize, pageOf } from '../shared/pager';
+import { debounced } from '../shared/debounced';
 import { SortControl } from '../shared/sort-control';
 import { InfoTip } from './info-tip';
 
@@ -74,6 +76,7 @@ const recipeSorts: SortOption<RecipeSort>[] = [
     MatTooltipModule,
     MaterialPicker,
     MoneyPipe,
+    Pager,
     RouterLink,
     SearchField,
     SortControl,
@@ -183,10 +186,39 @@ const recipeSorts: SortOption<RecipeSort>[] = [
         }
       </p>
     }
+    @if (!loading() && !error() && !showDirectory()) {
+      <div class="toolbar">
+        <button mat-stroked-button type="button" class="back" (click)="backToGroups()"><mat-icon>arrow_back</mat-icon> Categories · الأقسام</button>
+        <span class="muted shown-count" role="status">{{ groupLabel() }}</span>
+      </div>
+    }
     @if (loading()) {
       <mat-progress-bar mode="indeterminate" />
     } @else if (error()) {
-      <p class="error">{{ error() }}</p>
+      <p class="error" role="alert">{{ error() }}</p>
+    } @else if (showDirectory()) {
+      <!-- The recipes by what they are: each menu category's, the add-ons', those off the menu; the
+           prep sub-recipes on their own page. One tap shows them, 25 a page. -->
+      <div class="directory" aria-label="Recipe groups · أقسام الوصفات">
+        <button type="button" class="dir-card all" (click)="openGroup(All)">
+          <strong>All recipes · كل الوصفات</strong>
+          <span class="count">{{ counts().recipes }} recipes, 25 a page</span>
+        </button>
+        @for (g of groups(); track g.key) {
+          <button type="button" class="dir-card" (click)="openGroup(g.key)" [attr.aria-label]="g.label + ', ' + g.count + ' recipes'">
+            <strong>{{ g.label }}</strong>
+            @if (g.labelAr) {
+              <span class="ar-name" dir="rtl">{{ g.labelAr }}</span>
+            }
+            <span class="count">{{ g.count }} {{ g.count === 1 ? 'recipe' : 'recipes' }} · {{ g.count }} وصفة</span>
+          </button>
+        }
+        <a class="dir-card" routerLink="/costing/recipes/prep">
+          <strong>Prep sub-recipes</strong>
+          <span class="ar-name" dir="rtl">الوصفات الفرعية (نصف مصنعات)</span>
+          <span class="count">On the prep items page · صفحة النصف مصنعات</span>
+        </a>
+      </div>
     } @else if (view() === 'unrecipied') {
       <div class="table-wrap">
         <table class="grid">
@@ -200,7 +232,7 @@ const recipeSorts: SortOption<RecipeSort>[] = [
             </tr>
           </thead>
           <tbody>
-            @for (c of unrecipied(); track c.itemCode) {
+            @for (c of pagedUnrecipied(); track c.itemCode) {
               <tr>
                 <td class="code">{{ c.itemCode }}</td>
                 <td>{{ c.linkedTo ?? c.recipe }}</td>
@@ -216,6 +248,7 @@ const recipeSorts: SortOption<RecipeSort>[] = [
           </tbody>
         </table>
       </div>
+      <app-pager [page]="pageNumber()" [pageSize]="pageSize" [total]="unrecipied().length" (go)="pageNumber.set($event)" />
     } @else {
       <div class="table-wrap">
         <table class="grid">
@@ -241,7 +274,7 @@ const recipeSorts: SortOption<RecipeSort>[] = [
             </tr>
           </thead>
           <tbody>
-            @for (c of shown(); track c.recipeId) {
+            @for (c of pagedShown(); track c.recipeId) {
               <tr class="clickable" [class.deleted]="c.isDeleted" [class.pending-deletion]="!!pendingOf(c)" (click)="viewRecipe(c)">
                 <td>{{ c.recipe }}</td>
                 <td>
@@ -322,6 +355,7 @@ const recipeSorts: SortOption<RecipeSort>[] = [
           </tbody>
         </table>
       </div>
+      <app-pager [page]="pageNumber()" [pageSize]="pageSize" [total]="shown().length" (go)="pageNumber.set($event)" />
     }
   `,
   styleUrl: './costing.scss',
@@ -562,28 +596,86 @@ export class RecipesPage {
   // From the query: a category to show, from the categories' counts.
   readonly categoryParam = input<string | undefined>(undefined, { alias: 'category' });
 
+  // The directory the page opens on: the recipes by what they are (each menu category's, the
+  // add-ons', those off the menu), until one is chosen, a search typed or another view or filter
+  // asked for. Then 25 a page.
+  protected readonly All = '*';
+  protected readonly group = signal('');
+  protected readonly pageNumber = signal(1);
+  protected readonly pageSize = PageSize;
+  private readonly searchTerm = debounced(this.search);
+  protected readonly groups = computed(() => {
+    const live = this.recipes().filter((c) => !c.isDeleted);
+    const byCategory = new Map<string, number>();
+    for (const c of live) {
+      const key = RecipesPage.groupOf(c);
+      byCategory.set(key, (byCategory.get(key) ?? 0) + 1);
+    }
+    const menuGroups = [...byCategory.entries()]
+      .filter(([key]) => key.startsWith('menu:'))
+      .map(([key, count]) => ({ key, label: key.slice(5), labelAr: null as string | null, count }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+    return [
+      ...menuGroups,
+      ...(byCategory.get('addons') ? [{ key: 'addons', label: 'Add-ons', labelAr: 'الإضافات', count: byCategory.get('addons')! }] : []),
+      ...(byCategory.get('standalone') ? [{ key: 'standalone', label: 'Standalone / off-menu', labelAr: 'مستقلة', count: byCategory.get('standalone')! }] : []),
+    ];
+  });
+  protected readonly showDirectory = computed(
+    () => !this.group() && !this.searchTerm().trim() && this.view() === 'active' && !this.status() && !this.activeAdvanced(),
+  );
+  protected readonly groupLabel = computed(() => {
+    const group = this.group();
+    if (!group || group === this.All) {
+      return this.searchTerm().trim() ? 'Found in every group · نتائج البحث' : 'All recipes · كل الوصفات';
+    }
+    return this.groups().find((g) => g.key === group)?.label ?? group;
+  });
+  protected readonly pagedShown = computed(() => pageOf(this.shown(), this.pageNumber(), PageSize));
+  protected readonly pagedUnrecipied = computed(() => pageOf(this.unrecipied(), this.pageNumber(), PageSize));
+
+  // A recipe's group: its menu category's (menu:Grill), the add-ons', or off the menu.
+  static groupOf(c: RecipeCostCard): string {
+    return c.isStandalone ? 'standalone' : c.targetKind === 'AddOn' ? 'addons' : `menu:${c.category ?? 'Other'}`;
+  }
+
+  protected openGroup(key: string): void {
+    this.search.set('');
+    this.group.set(key);
+  }
+
+  protected backToGroups(): void {
+    this.search.set('');
+    this.group.set('');
+    this.view.set('active');
+    this.status.set('');
+    this.clearAdvanced();
+  }
+
   protected readonly shown = computed(() => {
     const view = this.view();
     const status = this.status();
     const category = this.category();
+    const group = this.searchTerm().trim() ? '' : this.group();
     const { key, direction } = this.sort();
     return this.recipes()
       .filter(
         (c) =>
+          (!group || group === this.All || RecipesPage.groupOf(c) === group) &&
           (view === 'deleted' ? c.isDeleted : !c.isDeleted) &&
           (view !== 'linked' || !c.isStandalone) &&
           (view !== 'standalone' || c.isStandalone) &&
           (view === 'deleted' || !status || c.status === status) &&
           (!category || (category === this.uncategorized ? c.recipeCategoryId === null : c.recipeCategoryId === category)) &&
           this.matchesAdvanced(c) &&
-          smartMatch(this.search(), c.recipe, c.recipeAr, c.recipeCategory, c.recipeCategoryAr, c.linkedTo, c.itemCode),
+          smartMatch(this.searchTerm(), c.recipe, c.recipeAr, c.recipeCategory, c.recipeCategoryAr, c.linkedTo, c.itemCode),
       )
       .sort((a, b) => direction * RecipesPage.compare(a, b, key) || a.recipe.localeCompare(b.recipe));
   });
 
   // Menu items, sizes and add-ons with no recipe to sell by. A size that borrows its dish's has one.
   protected readonly unrecipied = computed(() =>
-    this.menu().filter((c) => !c.hasRecipe && smartMatch(this.search(), c.itemCode, c.linkedTo, c.recipe, c.recipeAr, c.category)),
+    this.menu().filter((c) => !c.hasRecipe && smartMatch(this.searchTerm(), c.itemCode, c.linkedTo, c.recipe, c.recipeAr, c.category)),
   );
 
   // Whoever writes recipes swaps an item out of them all at once.
@@ -607,6 +699,17 @@ export class RecipesPage {
   });
 
   constructor() {
+    // Another group, view, search, filter or sort: back to the first page.
+    effect(() => {
+      this.group();
+      this.view();
+      this.status();
+      this.category();
+      this.searchTerm();
+      this.sort();
+      this.activeAdvanced();
+      untracked(() => this.pageNumber.set(1));
+    });
     effect(() => {
       const category = this.categoryParam();
       untracked(() => {
@@ -704,7 +807,7 @@ export class RecipesPage {
       return;
     }
     try {
-      this.recipes.set(await firstValueFrom(this.api.recipes(true)));
+      this.recipes.set(await firstValueFrom(this.api.recipes(true, true)));
       if (this.containsId() !== null) {
         await this.setContains(this.containsId());
       }
@@ -858,8 +961,8 @@ export class RecipesPage {
     void this.approvals.refresh();
     try {
       const [recipes, menu, categories] = await Promise.all([
-        firstValueFrom(this.api.recipes(true)),
-        firstValueFrom(this.api.menu()),
+        firstValueFrom(this.api.recipes(true, true)),
+        firstValueFrom(this.api.menu(true)),
         firstValueFrom(this.api.recipeCategories()),
       ]);
       this.categories.set(categories);

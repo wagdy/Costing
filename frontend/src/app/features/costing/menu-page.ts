@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -8,19 +8,22 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
-import { AddOnFlags, Menu, MenuAddOn, MenuImportResult, MenuItem, MenuItemInput, MenuSalesApi, addOnFlags } from '../../core/costing/menu-sales.api';
+import { AddOnFlags, Menu, MenuAddOn, MenuImportResult, MenuItem, MenuItemInput, MenuItemsPage, MenuItemsQuery, MenuSalesApi, addOnFlags } from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
 import { FilterOption, FilterSelect } from '../shared/filter-select';
 import { SearchField } from '../shared/search-field';
-import { SortOption, SortState, smartMatch, sortItems } from '../shared/smart-search';
+import { SortOption, SortState } from '../shared/smart-search';
+import { Pager, PageSize } from '../shared/pager';
+import { debounced } from '../shared/debounced';
 import { SortControl } from '../shared/sort-control';
 
 type MenuSort = 'menu' | 'code' | 'name' | 'category' | 'price';
@@ -246,22 +249,36 @@ export class MenuItemDialog {
     MatIconModule,
     MatInputModule,
     MatProgressBarModule,
+    MatSlideToggleModule,
     MatTooltipModule,
     MoneyPipe,
+    Pager,
     RouterLink,
     SearchField,
     SortControl,
   ],
   template: `
     <div class="toolbar smart no-print">
-      <app-search-field [(value)]="query" label="Search the menu" placeholder="Name, Arabic name or code · الاسم أو الكود" />
-      <div class="pills">
-        <app-filter-select label="Category · القسم" icon="category" [options]="categoryFilters()" [(value)]="category" />
-        <app-sort-control [options]="sorts" [(sort)]="sort" />
-      </div>
+      <app-search-field [(value)]="query" label="Search the menu" placeholder="Name, Arabic name or code: every category · البحث في كل الأقسام" />
+      @if (view() !== 'directory') {
+        <div class="pills">
+          @if (view() === 'list') {
+            <app-filter-select label="Category · القسم" icon="category" [options]="categoryFilters()" [value]="category()" (valueChange)="openCategory($event)" />
+          }
+          <app-sort-control [options]="sorts" [(sort)]="sort" />
+        </div>
+      }
     </div>
     <div class="toolbar no-print">
-      <span class="muted shown-count">Showing {{ shown().length }} of {{ (menu()?.items ?? []).length }}<span class="inline-ar">المعروض</span></span>
+      @if (view() !== 'directory') {
+        <button mat-stroked-button type="button" class="back" (click)="backToCategories()"><mat-icon>arrow_back</mat-icon> Categories · الأقسام</button>
+        <span class="muted shown-count" role="status">{{ viewLabel() }}: {{ result()?.total ?? 0 }}<span class="inline-ar">صنف</span></span>
+      } @else {
+        <span class="muted shown-count">{{ liveCount() }} items in {{ (menu()?.categories ?? []).length }} categories<span class="inline-ar">صنف</span></span>
+      }
+      <mat-slide-toggle class="show-deleted" [checked]="showDeleted()" (change)="showDeleted.set($event.checked)" [disabled]="!result()?.deleted && !deletedCount()">
+        Show deleted · المحذوفة ({{ deletedCount() }})
+      </mat-slide-toggle>
       <span class="spacer"></span>
       @if (canChange) {
         <button mat-stroked-button (click)="template()"><mat-icon>download</mat-icon> Template <span class="inline-ar">النموذج</span></button>
@@ -280,11 +297,31 @@ export class MenuItemDialog {
       </div>
     }
 
-    @if (loading()) {
+    @if (loading() || pageLoading()) {
       <mat-progress-bar mode="indeterminate" />
+    }
+    @if (loading()) {
+      <!-- Loading · جاري التحميل -->
     } @else if (error(); as message) {
-      <p class="error">{{ message }}</p>
+      <p class="error" role="alert">{{ message }}</p>
     } @else if (menu(); as m) {
+      @if (view() === 'directory') {
+      <!-- The categories the page opens on: one tap shows that category's items, 25 a page. -->
+      <div class="directory" aria-label="Menu categories · أقسام المنيو">
+        <button type="button" class="dir-card all" (click)="openCategory(All)">
+          <strong>All items · كل الأصناف</strong>
+          <span class="count">{{ liveCount() }} items, 25 a page</span>
+        </button>
+        @for (c of m.categories; track c.id) {
+          <button type="button" class="dir-card" (click)="openCategory(c.name)" [attr.aria-label]="c.name + ', ' + c.items + ' items'">
+            <strong>{{ c.name }}</strong>
+            @if (c.nameAr) {
+              <span class="ar-name" dir="rtl">{{ c.nameAr }}</span>
+            }
+            <span class="count">{{ c.items }} {{ c.items === 1 ? 'item' : 'items' }} · {{ c.items }} صنف</span>
+          </button>
+        }
+      </div>
       <section class="categories" aria-label="Categories">
         @for (c of m.categories; track c.id) {
           <span class="chip">
@@ -302,7 +339,9 @@ export class MenuItemDialog {
           <button mat-button (click)="addCategory()"><mat-icon>add</mat-icon> Category <span class="inline-ar">قسم</span></button>
         }
       </section>
-
+      } @else if (pageError(); as message) {
+        <p class="error" role="alert">{{ message }} <button mat-button type="button" (click)="reloadPage()">Try again · إعادة المحاولة</button></p>
+      } @else {
       <div class="table-wrap">
         <table class="grid" aria-label="Menu items">
           <thead>
@@ -317,7 +356,7 @@ export class MenuItemDialog {
             </tr>
           </thead>
           <tbody>
-            @for (item of shown(); track item.id) {
+            @for (item of result()?.items ?? []; track item.id) {
               <tr [class.voided]="item.isDeleted">
                 <td class="code">{{ item.id }}</td>
                 <td>
@@ -360,16 +399,22 @@ export class MenuItemDialog {
                 </td>
               </tr>
             } @empty {
-              <tr>
-                <td colspan="7" class="empty">
-                  No items yet. Add categories, then items, or import the menu from its sheet.
-                  <span class="note-ar" lang="ar" dir="rtl">لا توجد أصناف بعد. أضف الأقسام ثم الأصناف، أو استورد القائمة من ملف Excel.</span>
-                </td>
-              </tr>
+              @if (result()) {
+                <tr>
+                  <td colspan="7" class="empty">
+                    No items here. Add categories, then items, or import the menu from its sheet.
+                    <span class="note-ar" lang="ar" dir="rtl">لا توجد أصناف هنا. أضف الأقسام ثم الأصناف، أو استورد القائمة من ملف Excel.</span>
+                  </td>
+                </tr>
+              }
             }
           </tbody>
         </table>
       </div>
+      @if (result(); as r) {
+        <app-pager [page]="r.page" [pageSize]="r.pageSize" [total]="r.total" (go)="pageNumber.set($event)" />
+      }
+      }
 
       <h2 class="section">Add-ons <span class="inline-ar">الإضافات</span></h2>
       <div class="table-wrap narrow">
@@ -506,36 +551,89 @@ export class MenuPage {
   protected readonly sorts = menuSorts;
   protected readonly sort = signal<SortState<MenuSort>>({ key: 'menu', direction: 1 });
 
+  // The categories the page opens on, then a page of the category, the search or the deleted
+  // items: the server pages them, so the screen never holds the whole menu.
+  protected readonly All = '*';
+  protected readonly result = signal<MenuItemsPage | null>(null);
+  protected readonly pageLoading = signal(false);
+  protected readonly pageError = signal<string | null>(null);
+  protected readonly showDeleted = signal(false);
+  protected readonly pageNumber = signal(1);
+  private readonly searchTerm = debounced(this.query);
+  private readonly deletedKnown = signal(0);
+
+  protected readonly view = computed<'directory' | 'list' | 'search' | 'deleted'>(() =>
+    this.showDeleted() ? 'deleted' : this.searchTerm().trim() ? 'search' : this.category() ? 'list' : 'directory',
+  );
+  protected readonly liveCount = computed(() => (this.menu()?.categories ?? []).reduce((n, c) => n + c.items, 0));
+  protected readonly deletedCount = computed(() => this.result()?.deleted ?? this.deletedKnown());
+  protected readonly viewLabel = computed(() => {
+    switch (this.view()) {
+      case 'deleted':
+        return 'Deleted items · المحذوفة';
+      case 'search':
+        return 'Found in every category · نتائج البحث';
+      default:
+        return this.category() === this.All ? 'All items · كل الأصناف' : this.category();
+    }
+  });
+
   protected readonly categoryFilters = computed<FilterOption[]>(() => [
-    { value: '', label: 'All · الكل', count: this.menu()?.items.filter((i) => !i.isDeleted).length },
+    { value: this.All, label: 'All · الكل', count: this.liveCount() },
     ...(this.menu()?.categories ?? []).map((c) => ({ value: c.name, label: c.name, count: c.items })),
   ]);
 
-  protected readonly shown = computed(() => {
-    const all = this.menu()?.items ?? [];
-    const found = all.filter(
-      (i) => (!this.category() || i.category === this.category()) && smartMatch(this.query(), i.name, i.nameAr, i.id, i.category),
-    );
-    return sortItems(found, this.sort(), (i, key) => {
-      switch (key) {
-        case 'name':
-          return i.name;
-        case 'category':
-          return i.category;
-        // Sold by size: by its lowest.
-        case 'price':
-          return i.sizes.length ? Math.min(...i.sizes.map((z) => z.price)) : i.price;
-        case 'code':
-          return i.id;
-        // As the menu lists them: by its categories' order.
-        default:
-          return all.indexOf(i);
-      }
-    }, (i) => i.name);
+  private readonly itemsQuery = computed<MenuItemsQuery>(() => {
+    const view = this.view();
+    const category = this.category();
+    return {
+      category: view === 'list' && category !== this.All ? category : undefined,
+      search: this.searchTerm().trim() || undefined,
+      deleted: view === 'deleted' || undefined,
+      sort: this.sort().key,
+      descending: this.sort().direction === -1 || undefined,
+      pageSize: PageSize,
+    };
   });
+  private requested = 0;
+  private lastQuery = '';
 
   constructor() {
     void this.load();
+    // The page shown, asked for whenever what is shown changes; another category, search or sort
+    // starts at its first page.
+    effect(() => {
+      const query = this.itemsQuery();
+      const page = this.pageNumber();
+      const key = JSON.stringify(query);
+      if (key !== this.lastQuery) {
+        this.lastQuery = key;
+        if (page !== 1) {
+          untracked(() => this.pageNumber.set(1));
+          return;
+        }
+      }
+      if (this.view() === 'directory') {
+        return;
+      }
+      untracked(() => void this.loadPage({ ...query, page }));
+    });
+  }
+
+  protected openCategory(name: string): void {
+    this.query.set('');
+    this.showDeleted.set(false);
+    this.category.set(name);
+  }
+
+  protected backToCategories(): void {
+    this.query.set('');
+    this.showDeleted.set(false);
+    this.category.set('');
+  }
+
+  protected reloadPage(): void {
+    void this.loadPage({ ...this.itemsQuery(), page: this.pageNumber() });
   }
 
   protected addOnNames(item: MenuItem): string {
@@ -651,14 +749,45 @@ export class MenuPage {
     }
   }
 
+  // The categories (with their counts) and the add-ons; and the page shown, after a change.
   private async load(): Promise<void> {
     try {
-      this.menu.set(await firstValueFrom(this.api.menu()));
+      this.menu.set(await firstValueFrom(this.api.menuSummary()));
       this.error.set(null);
+      if (!this.result()) {
+        // How many are deleted, for the toggle, before any page is asked for.
+        const deleted = await firstValueFrom(this.api.menuItems({ deleted: true, pageSize: 1 }));
+        this.deletedKnown.set(deleted.total);
+      }
     } catch (error) {
-      this.error.set(errorMessage(error, 'The menu could not be loaded.'));
+      this.error.set(errorMessage(error, 'The menu could not be loaded. · تعذر تحميل المنيو.'));
     } finally {
       this.loading.set(false);
+    }
+    if (this.view() !== 'directory') {
+      this.reloadPage();
+    }
+  }
+
+  // A page: the last one asked for wins.
+  private async loadPage(query: MenuItemsQuery): Promise<void> {
+    const ticket = ++this.requested;
+    this.pageLoading.set(true);
+    this.pageError.set(null);
+    try {
+      const page = await firstValueFrom(this.api.menuItems(query));
+      if (ticket === this.requested) {
+        this.result.set(page);
+        this.deletedKnown.set(page.deleted);
+      }
+    } catch (error) {
+      if (ticket === this.requested) {
+        this.pageError.set(errorMessage(error, 'The menu items could not be loaded. · تعذر تحميل الأصناف.'));
+      }
+    } finally {
+      if (ticket === this.requested) {
+        this.pageLoading.set(false);
+      }
     }
   }
 }

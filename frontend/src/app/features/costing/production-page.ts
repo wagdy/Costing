@@ -20,6 +20,7 @@ import { Approvals, pendingLabel } from './approvals';
 import { showProductionOrder } from './production-order-dialog';
 import { ItemPicker, PickItem } from '../shared/item-picker';
 import { LocationSelect, locationParam } from './location-select';
+import { Pager, PageSize, pageOf } from '../shared/pager';
 
 const baseLabels: Record<UnitOfMeasure, string> = { Gram: 'g', Millilitre: 'ml', Piece: 'pc' };
 
@@ -36,6 +37,7 @@ const baseLabels: Record<UnitOfMeasure, string> = { Gram: 'g', Millilitre: 'ml',
   imports: [
     LocationSelect,
     ItemPicker,
+    Pager,
     DatePipe,
     DecimalPipe,
     FormsModule,
@@ -219,7 +221,7 @@ const baseLabels: Record<UnitOfMeasure, string> = { Gram: 'g', Millilitre: 'ml',
                 <td></td>
               </tr>
             }
-            @for (o of orders(); track o.id) {
+            @for (o of pagedOrders(); track o.id) {
               @let asked = approvals.pendingFor(o.id);
               <tr [class.voided]="o.status === 'Voided'" [class.pending-deletion]="!!asked" [class.editing]="editing()?.id === o.id">
                 <td class="nowrap">{{ o.producedAtUtc | date: 'd MMM, HH:mm' }}</td>
@@ -274,6 +276,7 @@ const baseLabels: Record<UnitOfMeasure, string> = { Gram: 'g', Millilitre: 'ml',
           </tbody>
         </table>
       </div>
+      <app-pager [page]="ordersPage()" [pageSize]="pageSize" [total]="orders().length" (go)="ordersPage.set($event)" />
     }
   `,
   styleUrl: './costing.scss',
@@ -368,6 +371,10 @@ export class ProductionPage {
     }),
   );
   protected readonly orders = signal<ProductionOrder[]>([]);
+  // The batches (the last 200), 25 a page.
+  protected readonly ordersPage = signal(1);
+  protected readonly pageSize = PageSize;
+  protected readonly pagedOrders = computed(() => pageOf(this.orders(), this.ordersPage(), PageSize));
   protected readonly preview = signal<ProductionPreview | null>(null);
   protected readonly loading = signal(true);
   protected readonly saving = signal(false);

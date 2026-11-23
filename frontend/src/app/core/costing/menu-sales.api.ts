@@ -74,6 +74,27 @@ export interface Menu {
   addOns: MenuAddOn[];
 }
 
+// The Menu screen's items a page at a time: of a category (none: all), matching a search, the
+// deleted ones only (deleted), sorted as the menu lists them or by name, category, price or code.
+export interface MenuItemsQuery {
+  category?: string;
+  search?: string;
+  deleted?: boolean;
+  sort?: string;
+  descending?: boolean;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface MenuItemsPage {
+  items: MenuItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  // How many are deleted in all.
+  deleted: number;
+}
+
 export interface MenuItemInput {
   // A new item's code: left out, the next one after the highest.
   number?: number | null;
@@ -277,6 +298,19 @@ export class MenuSalesApi {
 
   menu(): Observable<Menu> {
     return this.http.get<Menu>('/api/menu');
+  }
+
+  // The categories with their counts and the add-ons, without the items (the Menu screen pages them).
+  menuSummary(): Observable<Menu> {
+    return this.http.get<Menu>('/api/menu', { params: { items: false } });
+  }
+
+  menuItems(query: MenuItemsQuery): Observable<MenuItemsPage> {
+    const params = Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')) as Record<
+      string,
+      string | number | boolean
+    >;
+    return this.http.get<MenuItemsPage>('/api/menu/items', { params });
   }
 
   addCategory(name: string, nameAr: string | null): Observable<Menu> {

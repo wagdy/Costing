@@ -30,6 +30,7 @@ import { SearchField } from '../shared/search-field';
 import { SortOption, SortState, smartMatch, sortItems } from '../shared/smart-search';
 import { SortControl } from '../shared/sort-control';
 import { LocationSelect, locationParam } from './location-select';
+import { Pager, PageSize, pageOf } from '../shared/pager';
 
 type CountSort = 'date' | 'materials';
 
@@ -50,6 +51,7 @@ const countSorts: SortOption<CountSort>[] = [
   selector: 'app-counts-page',
   imports: [
     LocationSelect,
+    Pager,
     DatePipe,
     FilterSelect,
     InfoTip,
@@ -184,7 +186,7 @@ const countSorts: SortOption<CountSort>[] = [
             </tr>
           </thead>
           <tbody>
-            @for (count of shownDone(); track count.id) {
+            @for (count of pagedDone(); track count.id) {
               <tr class="clickable" [class.voided]="count.status === 'Voided'" [class.pending-deletion]="!!pendingOf(count)" (click)="open(count)">
                 <td>
                   {{ count.postedAtUtc | date: 'EEE d MMM y, HH:mm' }}
@@ -227,6 +229,7 @@ const countSorts: SortOption<CountSort>[] = [
           </tbody>
         </table>
       </div>
+      <app-pager [page]="donePage()" [pageSize]="pageSize" [total]="shownDone().length" (go)="donePage.set($event)" />
     }
   `,
   styleUrl: './costing.scss',
@@ -417,6 +420,10 @@ export class CountsPage {
       (c, key) => (key === 'materials' ? c.materials : c.postedAtUtc),
     ),
   );
+  // The counts done, 25 a page; another filter or sort starts at the first.
+  protected readonly donePage = signal(1);
+  protected readonly pageSize = PageSize;
+  protected readonly pagedDone = computed(() => pageOf(this.shownDone(), this.donePage(), PageSize));
 
   constructor() {
     void this.load();

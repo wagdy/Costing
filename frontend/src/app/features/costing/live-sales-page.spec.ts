@@ -3,7 +3,6 @@ import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { LiveFlow, LiveSalesApi, LiveSalesDashboard } from '../../core/costing/live-sales';
 import { LiveSalesPage } from './live-sales-page';
-import { MoneyFlow } from './money-flow';
 
 const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
 
@@ -67,7 +66,7 @@ describe('the live daily sales dashboard', () => {
 
   beforeEach(() => get.mockReset().mockReturnValue(of(aDashboard())));
 
-  it('shows today live: the key figures with their changes, the alerts, the flow, the items and every expense', async () => {
+  it('shows today live: the key figures with their changes, the alerts, the items and every expense', async () => {
     const { el } = await render();
     expect(get).toHaveBeenCalledWith(expect.any(String), expect.any(String), true);
     expect(text(el.querySelector('.pill')!)).toContain('Live · مباشر');
@@ -77,7 +76,9 @@ describe('the live daily sales dashboard', () => {
     expect(kpis[2]).toContain('2');
     expect(kpis[3]).toContain('VAT 14% & service 12%');
     expect(text(el.querySelector('.alerts')!)).toContain('above the 30% target');
-    expect(el.querySelector('app-money-flow')).not.toBeNull();
+    // The money flow chart is gone; the payments and channels stay.
+    expect(el.querySelector('app-money-flow')).toBeNull();
+    expect(text(el)).not.toContain('Money flow');
     expect([...el.querySelectorAll('.top .name')].map(text)).toEqual(['Burger', 'Cola']);
     const expenseRows = [...el.querySelectorAll('section.card:last-of-type tbody tr, .card tbody tr')].map(text);
     expect(expenseRows.some((r) => r.includes('Gas cylinder') && r.includes('Costing (voucher)'))).toBe(true);
@@ -110,29 +111,5 @@ describe('the live daily sales dashboard', () => {
     const [from, to, compare] = get.mock.lastCall!;
     expect([compare, from < to]).toEqual([false, true]);
     expect(text(el.querySelector('.pill')!)).toContain('Range');
-  });
-});
-
-describe('the money flow chart', () => {
-  it('draws every step as wide as its money, and says a step’s amount and share when tapped', async () => {
-    TestBed.configureTestingModule({});
-    const fixture = TestBed.createComponent(MoneyFlow);
-    fixture.componentRef.setInput('flow', flow);
-    fixture.detectChanges();
-    const el = fixture.nativeElement as HTMLElement;
-    const labels = [...el.querySelectorAll('.node .label:not(.ar)')].map(text);
-    // Wallet is nothing today: not drawn.
-    expect(labels).toEqual([
-      'Gross sales', 'Voids', 'Discounts', 'Net sales', 'Service', 'VAT', 'Total collected', 'Cash', 'Visa / card', 'Delivery apps', 'Credit (staff)',
-      'Daily expenses', 'Net cash left',
-    ]);
-    expect(text(el.querySelectorAll('.node .label.ar')[0])).toBe('إجمالي المبيعات');
-    expect(el.querySelectorAll('.link').length).toBe(12);
-
-    (el.querySelectorAll<SVGGElement>('.node')[7]).dispatchEvent(new Event('click'));
-    fixture.detectChanges();
-    expect(text(el.querySelector('.detail')!)).toContain('Cash · كاش');
-    expect(text(el.querySelector('.detail')!)).toContain('45.7%');
-    expect(el.querySelectorAll('.link.lit').length).toBe(3);
   });
 });

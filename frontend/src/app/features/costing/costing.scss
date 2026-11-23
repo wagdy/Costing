@@ -402,3 +402,63 @@ tr.pending-deletion td {
 table.grid .code {
   white-space: nowrap;
 }
+
+// A list's directory (Raw materials, Menu, Recipes): it opens on its categories, a card each,
+// one tap showing that category's rows a page at a time.
+.directory {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.dir-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 96px;
+  padding: 14px 16px;
+  border: 1px solid var(--mat-sys-outline-variant);
+  border-radius: 14px;
+  background: var(--mat-sys-surface-container-lowest, #fff);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  strong {
+    font-size: 16px;
+  }
+  .count {
+    color: var(--mat-sys-on-surface-variant);
+    font-size: 13px;
+  }
+  .value {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .reorder {
+    color: #b45309;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  &:hover {
+    border-color: var(--mat-sys-primary);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--mat-sys-primary);
+    outline-offset: 2px;
+  }
+  &.all {
+    border-style: dashed;
+  }
+}
+.dir-card .ar-name {
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+.toolbar .back {
+  flex: none;
+}
+

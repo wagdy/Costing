@@ -9,7 +9,6 @@ import { LiveItemCost, LiveSalesApi, LiveSalesDashboard } from '../../core/costi
 import { errorMessage } from '../../core/http/error-message';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
-import { MoneyFlow } from './money-flow';
 import { PieSlice, SpendingPie, pieColors } from './spending-pie';
 
 type Range = 'today' | 'yesterday' | 'week' | 'day';
@@ -19,13 +18,12 @@ const RefreshEvery = 15_000;
 
 // Reports → Live daily sales & cash flow (المبيعات اليومية اللحظية): the branch's day as it stands at
 // its POS, every 15 seconds while today is shown (paused on request, and while the page is hidden),
-// never redrawn whole (the numbers change in place); the money's flow, the ways it was paid and where
-// it came from, hour by hour, item by item, every expense once; alerts when something is off; a
+// never redrawn whole (the numbers change in place); the ways it was paid and where it came from, hour by hour, item by item, every expense once; alerts when something is off; a
 // print-out and a CSV. The POS out of reach: its last snapshot, said so in amber.
 @Component({
   selector: 'app-live-sales-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, DecimalPipe, FormsModule, MatButtonModule, MatIconModule, MoneyFlow, MoneyPipe, RouterLink, SpendingPie],
+  imports: [DatePipe, DecimalPipe, FormsModule, MatButtonModule, MatIconModule, MoneyPipe, RouterLink, SpendingPie],
   template: `
     <header class="head">
       <div class="title">
@@ -118,13 +116,6 @@ const RefreshEvery = 15_000;
             · covers {{ k.costedRevenueShare }}% of sales</span>
         </div>
       </section>
-
-      @if (d()?.flow; as f) {
-        <section class="card">
-          <h2>Money flow · تدفق المبيعات والمصروفات</h2>
-          <app-money-flow [flow]="f" />
-        </section>
-      }
 
       @if (d()?.pos; as p) {
         <div class="two">

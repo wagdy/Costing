@@ -1,5 +1,5 @@
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
@@ -11,7 +11,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
-import { CostingApi, ApprovalRequest, MaterialCost, UnitOfMeasure, unitLabels } from '../../core/costing/costing.api';
+import { CostingApi, ApprovalRequest, MaterialCost, MaterialDirectory, MaterialPage, MaterialQuery, UnitOfMeasure, unitLabels } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -25,9 +25,11 @@ import { SheetImportData, SheetImportDialog } from './sheet-import-dialog';
 import { todayIso } from './financials';
 import { FilterOption, FilterSelect } from '../shared/filter-select';
 import { SearchField } from '../shared/search-field';
-import { SortOption, SortState, smartMatch, sortItems } from '../shared/smart-search';
+import { SortOption, SortState } from '../shared/smart-search';
 import { SortControl } from '../shared/sort-control';
-import { Stations } from './stations';
+import { Pager, PageSize } from '../shared/pager';
+import { debounced } from '../shared/debounced';
+import { NoStation, Stations, stationName } from './stations';
 
 type MaterialSort = 'name' | 'category' | 'cost' | 'stock' | 'value' | 'reorder';
 
@@ -45,8 +47,12 @@ const unitGroups: Record<UnitOfMeasure, string> = { Gram: 'Weight · وزن', Mi
 // Raw materials and what they cost: AP$ per purchase unit (the weighted average of what was paid),
 // the default yield, and EP$ after it. Stock on hand and its value too. To and from Excel: the list
 // exported, and a sheet imported (the template filled in, or an export edited or brought from
-// another installation), each row a material added or changed. Shown one stock category at a time
-// when the list is long.
+// another installation), each row a material added or changed.
+//
+// Never the whole list at once: the page opens on the categories (each with how many materials and
+// what their stock is worth), a category shows its materials 25 a page, filtered by unit and
+// station; the search finds any material in any category, a page at a time too. The server does the
+// filtering and the paging, so each answer is a page.
 @Component({
   selector: 'app-materials-page',
   imports: [
@@ -64,32 +70,55 @@ const unitGroups: Record<UnitOfMeasure, string> = { Gram: 'Weight · وزن', Mi
     MatSelectModule,
     MatTooltipModule,
     MoneyPipe,
+    Pager,
     SearchField,
     SortControl,
   ],
   template: `
     <div class="toolbar smart">
-      <app-search-field [(value)]="search" />
-      <div class="pills">
-        <app-filter-select label="Category · القسم" icon="category" [options]="categoryFilters()" [(value)]="category" />
-        <app-filter-select label="Unit · الوحدة" icon="straighten" [options]="unitFilters()" [(value)]="unitFilter" />
-        <app-filter-select label="Station · القسم التشغيلي" icon="soup_kitchen" [options]="stationFilters()" [(value)]="station" />
-        <app-sort-control [options]="sorts" [(sort)]="sort" />
-      </div>
+      <app-search-field [(value)]="search" placeholder="Name, Arabic name or code: every category · البحث في كل الأقسام" />
+      @if (view() !== 'directory') {
+        <div class="pills">
+          @if (view() === 'list') {
+            <app-filter-select label="Category · القسم" icon="category" [options]="categoryFilters()" [value]="category()" (valueChange)="openCategory($event)" />
+          }
+          <app-filter-select label="Unit · الوحدة" icon="straighten" [options]="unitFilters()" [(value)]="unitFilter" />
+          <app-filter-select label="Station · القسم التشغيلي" icon="soup_kitchen" [options]="stationFilters()" [(value)]="station" />
+          <app-sort-control [options]="sorts" [(sort)]="sort" />
+        </div>
+      }
     </div>
     <div class="toolbar">
-      <span class="muted shown-count">Showing {{ shown().length }} of {{ materials().length }}<span class="inline-ar">المعروض</span></span>
+      @if (view() !== 'directory') {
+        <button mat-stroked-button type="button" class="back" (click)="backToCategories()">
+          <mat-icon>arrow_back</mat-icon> Categories · الأقسام
+        </button>
+        <span class="muted shown-count" role="status">
+          @if (view() === 'search') {
+            {{ result()?.total ?? 0 }} found in every category<span class="inline-ar">نتائج البحث في كل الأقسام</span>
+          } @else {
+            {{ categoryLabel() }}: {{ result()?.total ?? 0 }} materials<span class="inline-ar">خامة</span>
+          }
+        </span>
+      } @else if (directory(); as d) {
+        <span class="muted shown-count">{{ d.total }} materials in {{ d.categories.length }} categories<span class="inline-ar">خامة في {{ d.categories.length }} قسم</span></span>
+      }
       <span class="spacer"></span>
-      <span class="muted">Stock value · قيمة المخزون: <strong>{{ stockValue() | money }}</strong></span>
-      @if (stations.active().length) {
-        <button mat-stroked-button [matMenuTriggerFor]="stationMenu" [disabled]="busy() || !shown().length">
-          <mat-icon>soup_kitchen</mat-icon> Station for the {{ shown().length }} shown<span class="inline-ar">تعيين القسم للمعروض</span>
+      <span class="muted">
+        Stock value · قيمة المخزون: <strong>{{ (directory()?.stockValue ?? 0) | money }}</strong>
+        @if (view() !== 'directory' && result(); as r) {
+          <span> · shown {{ r.stockValue | money }}</span>
+        }
+      </span>
+      @if (stations.active().length && view() !== 'directory') {
+        <button mat-stroked-button [matMenuTriggerFor]="stationMenu" [disabled]="busy() || !result()?.total">
+          <mat-icon>soup_kitchen</mat-icon> Station for the {{ result()?.total ?? 0 }} shown<span class="inline-ar">تعيين القسم للمعروض</span>
         </button>
         <mat-menu #stationMenu="matMenu">
           @for (s of stations.active(); track s.id) {
-            <button mat-menu-item (click)="setStation(shown(), s.id)">{{ s.name }}{{ s.nameAr ? ' · ' + s.nameAr : '' }}</button>
+            <button mat-menu-item (click)="setStationForAll(s.id)">{{ s.name }}{{ s.nameAr ? ' · ' + s.nameAr : '' }}</button>
           }
-          <button mat-menu-item (click)="setStation(shown(), null)">None (shared) · بدون قسم</button>
+          <button mat-menu-item (click)="setStationForAll(null)">None (shared) · بدون قسم</button>
         </mat-menu>
       }
       <button mat-stroked-button (click)="exportExcel()" [disabled]="busy()">
@@ -100,15 +129,37 @@ const unitGroups: Record<UnitOfMeasure, string> = { Gram: 'Weight · وزن', Mi
       </button>
       <button mat-flat-button (click)="edit(null)"><mat-icon>add</mat-icon> New material</button>
     </div>
-    @if (busy()) {
+    @if (busy() || pageLoading()) {
       <mat-progress-bar mode="indeterminate" />
     }
     @if (loading()) {
       <mat-progress-bar mode="indeterminate" />
     } @else if (error()) {
-      <p class="error">{{ error() }}</p>
-    } @else if (materials().length === 0) {
-      <p class="note">No raw materials yet. Add each ingredient you buy, with its price, then give the dishes their recipes.</p>
+      <p class="error" role="alert">{{ error() }}</p>
+    } @else if (directory()?.total === 0) {
+      <p class="note">No raw materials yet. Add each ingredient you buy, with its price, then give the dishes their recipes. · لا توجد خامات بعد.</p>
+    } @else if (view() === 'directory') {
+      <!-- The categories the page opens on: one tap shows that category's materials. -->
+      <div class="directory" aria-label="Categories · الأقسام">
+        <button type="button" class="dir-card all" (click)="openCategory(All)">
+          <strong>All materials · كل الخامات</strong>
+          <span class="muted">{{ directory()?.total }} materials, 25 a page</span>
+        </button>
+        @for (c of directory()?.categories ?? []; track c.id) {
+          <button type="button" class="dir-card" (click)="openCategory(c.id)" [attr.aria-label]="c.name + ', ' + c.count + ' materials'">
+            <strong>{{ c.name }}</strong>
+            <span class="count">{{ c.count }} {{ c.count === 1 ? 'material' : 'materials' }} · {{ c.count }} خامة</span>
+            <span class="value">{{ c.stockValue | money }}</span>
+            @if (c.needReorder) {
+              <span class="reorder">{{ c.needReorder }} to reorder · إعادة طلب</span>
+            }
+          </button>
+        }
+      </div>
+    } @else if (pageError(); as message) {
+      <p class="error" role="alert">{{ message }} <button mat-button type="button" (click)="reloadPage()">Try again · إعادة المحاولة</button></p>
+    } @else if (result() && !shown().length) {
+      <p class="note">No material matches. · لا توجد خامات مطابقة.</p>
     } @else {
       <div class="table-wrap">
         <table class="grid">
@@ -201,6 +252,9 @@ const unitGroups: Record<UnitOfMeasure, string> = { Gram: 'Weight · وزن', Mi
           </tbody>
         </table>
       </div>
+      @if (result(); as r) {
+        <app-pager [page]="r.page" [pageSize]="r.pageSize" [total]="r.total" (go)="pageNumber.set($event)" />
+      }
     }
   `,
   styleUrl: './costing.scss',
@@ -246,77 +300,131 @@ export class MaterialsPage {
   private readonly notify = inject(NotifyService);
   private readonly approvals = inject(Approvals);
 
-  protected readonly materials = signal<MaterialCost[]>([]);
+  // The categories the page opens on, and the page of the category or the search shown.
+  protected readonly directory = signal<MaterialDirectory | null>(null);
+  protected readonly result = signal<MaterialPage | null>(null);
   protected readonly loading = signal(true);
+  protected readonly pageLoading = signal(false);
   protected readonly error = signal<string | null>(null);
+  protected readonly pageError = signal<string | null>(null);
   protected readonly search = signal('');
+  // What the server is asked for: the search once the typing stops.
+  private readonly searchTerm = debounced(this.search);
   protected readonly busy = signal(false);
 
-  // The stock categories the materials are in, by name, with how many each holds; the one shown
-  // ('': all). The units they are counted in, the same way.
+  // The category shown ('': none, the categories' directory; All: every one, a page at a time); the
+  // unit and station filters inside it, the sort, and the page.
+  protected readonly All = '*';
   protected readonly category = signal('');
   protected readonly unitFilter = signal('');
   protected readonly station = signal('');
+  protected readonly pageNumber = signal(1);
   protected readonly stations = inject(Stations);
-  protected readonly stationFilters = computed<FilterOption[]>(() => this.stations.filter(this.materials(), (m) => m.kitchenStationId));
   protected readonly sorts = materialSorts;
   protected readonly sort = signal<SortState<MaterialSort>>({ key: 'name', direction: 1 });
-  protected readonly categories = computed(() => {
-    const byId = new Map<string, { id: string; name: string; count: number }>();
-    for (const m of this.materials()) {
-      const entry = byId.get(m.categoryId) ?? { id: m.categoryId, name: m.category ?? 'General', count: 0 };
-      entry.count++;
-      byId.set(m.categoryId, entry);
-    }
-    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
-  });
+
+  // The directory with no category and no search; the category's materials; or what the search
+  // finds in every category.
+  protected readonly view = computed<'directory' | 'list' | 'search'>(() =>
+    this.searchTerm().trim() ? 'search' : this.category() ? 'list' : 'directory',
+  );
+  protected readonly shown = computed(() => this.result()?.items ?? []);
 
   protected readonly categoryFilters = computed<FilterOption[]>(() => [
-    { value: '', label: 'All · الكل', count: this.materials().length },
-    ...this.categories().map((c) => ({ value: c.id, label: c.name, count: c.count })),
+    { value: this.All, label: 'All · الكل', count: this.directory()?.total },
+    ...(this.directory()?.categories ?? []).map((c) => ({ value: c.id, label: c.name, count: c.count })),
   ]);
+  protected readonly categoryLabel = computed(() =>
+    this.category() === this.All ? 'All materials · كل الخامات' : (this.directory()?.categories.find((c) => c.id === this.category())?.name ?? ''),
+  );
 
-  protected readonly unitFilters = computed<FilterOption[]>(() => [
-    { value: '', label: 'All · الكل', count: this.materials().length },
-    ...(Object.keys(unitGroups) as UnitOfMeasure[])
-      .map((u) => ({ value: u, label: unitGroups[u], count: this.materials().filter((m) => m.unit === u).length }))
-      .filter((o) => o.count > 0),
-  ]);
-
-  protected readonly shown = computed(() => {
-    const category = this.category();
-    const unit = this.unitFilter();
-    const found = this.materials().filter(
-      (m) =>
-        (!category || m.categoryId === category) &&
-        (!unit || m.unit === unit) &&
-        this.stations.matches(this.station(), m.kitchenStationId) &&
-        smartMatch(this.search(), m.name, m.code, m.category),
-    );
-    return sortItems(found, this.sort(), (m, key) => {
-      switch (key) {
-        case 'category':
-          return m.category ?? 'General';
-        case 'cost':
-          return m.costPerPurchaseUnit;
-        case 'stock':
-          return m.quantityOnHand;
-        case 'value':
-          return m.stockValue;
-        // Those to order first: at or under their reorder level.
-        case 'reorder':
-          return m.quantityOnHand <= m.reorderLevel ? 0 : 1;
-        default:
-          return m.name;
-      }
-    }, (m) => m.name);
+  // The filters' counts: of the category or search shown, before the unit and station are chosen.
+  protected readonly unitFilters = computed<FilterOption[]>(() => {
+    const units = this.result()?.units ?? {};
+    const total = Object.values(units).reduce((n, c) => n + (c ?? 0), 0);
+    return [
+      { value: '', label: 'All · الكل', count: total },
+      ...(Object.keys(unitGroups) as UnitOfMeasure[]).filter((u) => units[u]).map((u) => ({ value: u, label: unitGroups[u], count: units[u]! })),
+    ];
+  });
+  protected readonly stationFilters = computed<FilterOption[]>(() => {
+    const counts = this.result()?.stations ?? {};
+    const total = Object.values(counts).reduce((n, c) => n + c, 0);
+    return [
+      { value: '', label: 'All · الكل', count: total },
+      ...this.stations.list().filter((s) => counts[s.id]).map((s) => ({ value: s.id, label: stationName(s), count: counts[s.id] })),
+      ...(counts[''] ? [{ value: NoStation, label: 'Shared / General · خامات مشتركة', count: counts[''] }] : []),
+    ];
   });
 
-  protected readonly stockValue = computed(() => this.materials().reduce((sum, m) => sum + (m.stockValue ?? 0), 0));
+  // What the page asks the server for, now.
+  private readonly query = computed<MaterialQuery>(() => {
+    const searching = this.view() === 'search';
+    const category = this.category();
+    return {
+      categoryId: searching || category === this.All ? null : category || null,
+      unit: (this.unitFilter() as UnitOfMeasure | '') || undefined,
+      station: this.station() || undefined,
+      search: this.searchTerm().trim() || undefined,
+      sort: this.sort().key,
+      descending: this.sort().direction === -1,
+      pageSize: PageSize,
+    };
+  });
+  private requested = 0;
+  private lastQuery = '';
 
   constructor() {
-    void this.load();
+    void this.loadDirectory();
     void this.stations.load();
+    // The page shown, asked for whenever what is shown changes; another category, search, filter
+    // or sort starts again at its first page.
+    effect(() => {
+      const query = this.query();
+      const page = this.pageNumber();
+      const key = JSON.stringify(query);
+      if (key !== this.lastQuery) {
+        this.lastQuery = key;
+        if (page !== 1) {
+          untracked(() => this.pageNumber.set(1));
+          return;
+        }
+      }
+      if (this.view() === 'directory') {
+        untracked(() => this.result.set(null));
+        return;
+      }
+      untracked(() => void this.loadPage({ ...query, page }));
+    });
+  }
+
+  protected openCategory(id: string): void {
+    this.search.set('');
+    this.unitFilter.set('');
+    this.station.set('');
+    this.category.set(id);
+  }
+
+  protected backToCategories(): void {
+    this.search.set('');
+    this.category.set('');
+  }
+
+  protected reloadPage(): void {
+    void this.loadPage({ ...this.query(), page: this.pageNumber() });
+  }
+
+  // Given a station, every material the category, search and filters find, on every page.
+  protected async setStationForAll(stationId: string | null): Promise<void> {
+    this.busy.set(true);
+    try {
+      const ids = await firstValueFrom(this.api.materialIds(this.query()));
+      this.busy.set(false);
+      await this.setStation(ids.map((id) => ({ id, name: '' }) as MaterialCost), stationId);
+    } catch (error) {
+      this.busy.set(false);
+      this.notify.error(error, 'The materials could not be found.');
+    }
   }
 
   // Given a station (null: none, the shared station's), one or every material shown.
@@ -328,10 +436,9 @@ export class MaterialsPage {
     this.busy.set(true);
     try {
       await firstValueFrom(this.api.assignMaterialsStation(ids, stationId));
-      const chosen = new Set(ids);
-      this.materials.update((all) => all.map((m) => (chosen.has(m.id) ? { ...m, kitchenStationId: stationId } : m)));
-      this.notify.info(`${ids.length === 1 ? materials[0].name : `${ids.length} materials`}: ${this.stations.label(stationId)}.`);
+      this.notify.info(`${ids.length === 1 && materials[0].name ? materials[0].name : `${ids.length} materials`}: ${this.stations.label(stationId)}.`);
       void this.stations.load(true);
+      this.reloadPage();
     } catch (error) {
       this.notify.error(error, 'The station could not be set.');
     } finally {
@@ -358,7 +465,7 @@ export class MaterialsPage {
     const next = !material.isSpotCheckItem;
     try {
       const saved = await firstValueFrom(this.api.setSpotCheck(material.id, next));
-      this.materials.update((all) => all.map((x) => (x.id === material.id ? { ...x, isSpotCheckItem: saved.isSpotCheckItem } : x)));
+      this.result.update((r) => r && { ...r, items: r.items.map((x) => (x.id === material.id ? { ...x, isSpotCheckItem: saved.isSpotCheckItem } : x)) });
       this.notify.info(saved.isSpotCheckItem ? `${material.name} is counted every day now. · أُضيف للجرد اليومي.` : `${material.name} is off the daily count. · أُزيل من الجرد اليومي.`);
     } catch (error) {
       this.notify.error(error, 'The daily count could not be changed.');
@@ -463,15 +570,41 @@ export class MaterialsPage {
     }
   }
 
+  // The directory and the page shown, read again after a change.
   private async load(): Promise<void> {
+    await Promise.all([this.loadDirectory(), this.view() === 'directory' ? Promise.resolve() : this.loadPage({ ...this.query(), page: this.pageNumber() })]);
+  }
+
+  private async loadDirectory(): Promise<void> {
     this.error.set(null);
     void this.approvals.refresh();
     try {
-      this.materials.set(await firstValueFrom(this.api.materials()));
+      this.directory.set(await firstValueFrom(this.api.materialDirectory()));
     } catch (error) {
-      this.error.set(errorMessage(error, 'The raw materials could not be loaded.'));
+      this.error.set(errorMessage(error, 'The raw materials could not be loaded. · تعذر تحميل الخامات.'));
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  // A page: the last one asked for wins, an answer to an older one is dropped.
+  private async loadPage(query: MaterialQuery): Promise<void> {
+    const ticket = ++this.requested;
+    this.pageLoading.set(true);
+    this.pageError.set(null);
+    try {
+      const page = await firstValueFrom(this.api.materialPage(query));
+      if (ticket === this.requested) {
+        this.result.set(page);
+      }
+    } catch (error) {
+      if (ticket === this.requested) {
+        this.pageError.set(errorMessage(error, 'The materials could not be loaded. · تعذر تحميل الخامات.'));
+      }
+    } finally {
+      if (ticket === this.requested) {
+        this.pageLoading.set(false);
+      }
     }
   }
 }

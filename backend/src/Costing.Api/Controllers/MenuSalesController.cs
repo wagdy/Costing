@@ -27,7 +27,16 @@ public sealed class MenuController(ISender sender) : ControllerBase
 
     [HttpGet]
     [CostingTab(CostingTabs.Menu | CostingTabs.Recipes | CostingTabs.Sales | CostingTabs.Reports | CostingTabs.CostSettings)]
-    public Task<MenuDto> GetMenu(CancellationToken cancellationToken) => sender.Send(new GetMenuQuery(), cancellationToken);
+    public Task<MenuDto> GetMenu([FromQuery] bool items = true, CancellationToken cancellationToken = default) =>
+        sender.Send(new GetMenuQuery(items), cancellationToken);
+
+    // The menu's items a page at a time, for the Menu screen.
+    [HttpGet("items")]
+    [CostingTab(CostingTabs.Menu)]
+    public Task<MenuItemsPage> GetMenuItems(
+        [FromQuery] string? category, [FromQuery] string? search, [FromQuery] bool deleted, [FromQuery] string? sort, [FromQuery] bool descending,
+        [FromQuery] int? page, [FromQuery] int? pageSize, CancellationToken cancellationToken) =>
+        sender.Send(new GetMenuItemsPageQuery(category, search, deleted, sort, descending, page, pageSize), cancellationToken);
 
     [HttpPost("categories")]
     [CostingTab(CostingTabs.Menu)]

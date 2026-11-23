@@ -1127,9 +1127,24 @@ export class EndOfDaySummaryDialog {
         }
       }
 
-      @if (history().length) {
-        <section class="card history" aria-label="Recent days">
-          <h3>Recent days <span class="inline-ar">الأيام السابقة</span></h3>
+      <!-- Any day's closing, looked up by its date: only that day is fetched, never the whole history. -->
+      <section class="card history lookup" aria-label="Open closing by date">
+        <h3>Open closing by date <span class="inline-ar">عرض تقفيل تاريخ محدد</span></h3>
+        <div class="lookup-bar">
+          <button mat-stroked-button type="button" [class.on]="lookupDate() === today()" (click)="lookUp(today())">Today · اليوم</button>
+          <button mat-stroked-button type="button" [class.on]="lookupDate() === yesterday()" (click)="lookUp(yesterday())">Yesterday · أمس</button>
+          <mat-form-field subscriptSizing="dynamic" class="lookup-date">
+            <mat-label>Date · التاريخ</mat-label>
+            <input matInput type="date" [ngModel]="lookupDate()" (ngModelChange)="lookUp($event)" [max]="today()" aria-label="Closing date to open" />
+          </mat-form-field>
+        </div>
+        @if (lookupLoading()) {
+          <mat-progress-bar mode="indeterminate" />
+        } @else if (lookupError(); as message) {
+          <p class="error" role="alert">{{ message }}</p>
+        } @else if (lookedUp() === null) {
+          <p class="muted empty" role="status">No closing recorded for {{ lookupDate() | date: 'EEE d MMM y' }} · لا يوجد تقفيل مسجل لهذا التاريخ</p>
+        } @else if (lookedUp(); as h) {
           <div class="table-wrap">
             <table class="grid">
               <thead>
@@ -1142,31 +1157,39 @@ export class EndOfDaySummaryDialog {
                   <th class="num">Paid out<span class="ar">المدفوعات والسلف</span></th>
                   <th class="num">Cash in till<span class="ar">الكاش المتبقي</span></th>
                   <th class="num">Posted<span class="ar">المرحّل</span></th>
+                  <th class="num"><span class="visually-hidden">Open</span></th>
                 </tr>
               </thead>
               <tbody>
-                @for (h of history(); track h.id) {
-                  <tr [class.current]="h.date === date()" (click)="choose(h.date)" class="pick">
-                    <td>{{ h.date | date: 'EEE d MMM' }}</td>
-                    <td>
-                      <span class="tag" [class.ok]="h.status === 'Submitted'" [class.warn]="h.status === 'Draft'">{{ statusLabels[h.status].en }}</span>
-                      @if (h.isClosedDay) {
-                        <span class="tag closed-day">Closed day</span>
-                      }
-                    </td>
-                    <td class="num">{{ h.cashInvoices }} · {{ h.cashInvoicesTotal | money }}</td>
-                    <td class="num">{{ h.creditInvoices }} · {{ h.creditInvoicesTotal | money }}</td>
-                    <td class="num">{{ h.totalRevenue | money }}</td>
-                    <td class="num">{{ h.supplierPaymentsTotal + h.advancesTotal | money }}</td>
-                    <td class="num">{{ h.netCashInTill | money }}</td>
-                    <td class="num">{{ h.posted }} / {{ h.invoices.length }}</td>
-                  </tr>
-                }
+                <tr [class.current]="h.date === date()">
+                  <td>{{ h.date | date: 'EEE d MMM' }}</td>
+                  <td>
+                    <span class="tag" [class.ok]="h.status === 'Submitted'" [class.warn]="h.status === 'Draft'">{{ statusLabels[h.status].en }}</span>
+                    @if (h.isClosedDay) {
+                      <span class="tag closed-day">Closed day</span>
+                    }
+                  </td>
+                  <td class="num">{{ h.cashInvoices }} · {{ h.cashInvoicesTotal | money }}</td>
+                  <td class="num">{{ h.creditInvoices }} · {{ h.creditInvoicesTotal | money }}</td>
+                  <td class="num">{{ h.totalRevenue | money }}</td>
+                  <td class="num">{{ h.supplierPaymentsTotal + h.advancesTotal | money }}</td>
+                  <td class="num">{{ h.netCashInTill | money }}</td>
+                  <td class="num">{{ h.posted }} / {{ h.invoices.length }}</td>
+                  <td class="num">
+                    @if (h.date !== date()) {
+                      <button mat-stroked-button type="button" (click)="choose(h.date)">Open · فتح</button>
+                    } @else {
+                      <span class="muted small">Shown above · معروض</span>
+                    }
+                  </td>
+                </tr>
               </tbody>
             </table>
           </div>
-        </section>
-      }
+        } @else {
+          <p class="muted">Pick Today, Yesterday or a date to see its closing. · اختر تاريخًا لعرض تقفيله.</p>
+        }
+      </section>
     }
   `,
   styleUrl: './costing.scss',
@@ -1661,6 +1684,25 @@ export class EndOfDaySummaryDialog {
     button.undo {
       color: var(--mat-sys-error);
     }
+    .lookup-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+
+      button.on {
+        border-color: var(--mat-sys-primary);
+        background: var(--mat-sys-primary-container);
+        color: var(--mat-sys-on-primary-container);
+      }
+    }
+    .lookup-date {
+      width: 190px;
+    }
+    .lookup .empty {
+      margin: 8px 0;
+    }
     .history tr.pick {
       cursor: pointer;
     }
@@ -1718,7 +1760,13 @@ export class EndOfDayPage {
   protected readonly employees = signal<Employee[]>([]);
   // The staff come from HR while it is linked: chosen from HR's, none added here.
   protected readonly hrLinked = signal(false);
-  protected readonly history = signal<EndOfDay[]>([]);
+  // A closing looked up by its date (Open closing by date): the date, and the day found there
+  // (undefined: none asked yet; null: no closing that day).
+  protected readonly lookupDate = signal('');
+  protected readonly lookedUp = signal<EndOfDay | null | undefined>(undefined);
+  protected readonly lookupLoading = signal(false);
+  protected readonly lookupError = signal<string | null>(null);
+  protected readonly yesterday = computed(() => addDays(this.today(), -1));
   // The days in their order: the next to close, and what undoing the last one would reverse.
   protected readonly sequence = signal<EndOfDaySequence | null>(null);
   // What the day was handed in with to look at, as the answer to handing it in said.
@@ -1751,7 +1799,7 @@ export class EndOfDayPage {
   protected readonly round = round;
   protected readonly canBatch = computed(() => this.access.has('Purchases'));
   protected readonly canTakings = computed(() => this.access.has('Financials'));
-  // Locked to the next day in order once a day is closed (the days before it are opened from Recent days).
+  // Locked to the next day in order once a day is closed (the days before it are opened from Open closing by date).
   protected readonly dateLocked = computed(() => !!this.sequence()?.lastClosedDate);
   // Only the next day in order is handed in: why this one is not, or null.
   protected readonly outOfOrder = computed(() => {
@@ -2259,12 +2307,35 @@ export class EndOfDayPage {
     }
   }
 
-  private async loadHistory(): Promise<void> {
-    const to = this.today();
+  // The closing of one date, fetched alone: that day, or none recorded.
+  protected async lookUp(date: string): Promise<void> {
+    if (!date) {
+      return;
+    }
+    this.lookupDate.set(date);
+    this.lookupLoading.set(true);
+    this.lookupError.set(null);
     try {
-      this.history.set(await firstValueFrom(this.api.days(addDays(to, -13), to)));
-    } catch {
-      this.history.set([]);
+      const days = await firstValueFrom(this.api.days(date, date));
+      if (this.lookupDate() === date) {
+        this.lookedUp.set(days.find((d) => d.date === date) ?? null);
+      }
+    } catch (error) {
+      if (this.lookupDate() === date) {
+        this.lookupError.set(errorMessage(error, 'That day could not be looked up. · تعذر عرض هذا اليوم.'));
+      }
+    } finally {
+      if (this.lookupDate() === date) {
+        this.lookupLoading.set(false);
+      }
+    }
+  }
+
+  // After a change: the day looked up, again (nothing is fetched when none was).
+  private async loadHistory(): Promise<void> {
+    const date = this.lookupDate();
+    if (date) {
+      await this.lookUp(date);
     }
   }
 }

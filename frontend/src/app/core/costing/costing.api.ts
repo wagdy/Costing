@@ -1790,12 +1790,72 @@ export interface SpendingReport {
   categories: CategorySpending[];
 }
 
+// The Raw materials screen a category and a page at a time.
+export interface MaterialCategorySummary {
+  id: string;
+  name: string;
+  count: number;
+  stockValue: number;
+  needReorder: number;
+}
+
+export interface MaterialDirectory {
+  total: number;
+  stockValue: number;
+  categories: MaterialCategorySummary[];
+}
+
+// Which materials: of a category (none: all), counted in a unit, under a station ('(no-station)':
+// none at all), matching a search; sorted and paged.
+export interface MaterialQuery {
+  categoryId?: string | null;
+  unit?: UnitOfMeasure | '';
+  station?: string;
+  search?: string;
+  sort?: string;
+  descending?: boolean;
+  page?: number;
+  pageSize?: number;
+}
+
+// Units and stations: how many of each the category and search hold, for the filters' counts.
+export interface MaterialPage {
+  items: MaterialCost[];
+  total: number;
+  page: number;
+  pageSize: number;
+  stockValue: number;
+  units: Partial<Record<UnitOfMeasure, number>>;
+  stations: Record<string, number>;
+}
+
+// A query's set values only, as the server reads them.
+function queryParams(query: object): Record<string, string | number | boolean> {
+  return Object.fromEntries(
+    Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '') as [string, string | number | boolean][],
+  );
+}
+
 @Injectable({ providedIn: 'root' })
 export class CostingApi {
   private readonly http = inject(HttpClient);
 
   materials(): Observable<MaterialCost[]> {
     return this.http.get<MaterialCost[]>('/api/costing/materials');
+  }
+
+  materialDirectory(): Observable<MaterialDirectory> {
+    return this.http.get<MaterialDirectory>('/api/costing/materials/directory');
+  }
+
+  materialPage(query: MaterialQuery): Observable<MaterialPage> {
+    return this.http.get<MaterialPage>('/api/costing/materials/page', { params: queryParams(query) });
+  }
+
+  // Every material the query finds (its paging aside), by id.
+  materialIds(query: MaterialQuery): Observable<string[]> {
+    const { categoryId, unit, station, search } = query;
+    return this.http.get<string[]>('/api/costing/materials/ids', { params: queryParams({ categoryId, unit, station, search }) });
   }
 
   recipeCategories(): Observable<RecipeCategory[]> {
@@ -1813,8 +1873,9 @@ export class CostingApi {
   }
 
   // Every recipe, on the menu or off it; the deleted ones too when asked for.
-  recipes(includeDeleted = false): Observable<RecipeCostCard[]> {
-    return this.http.get<RecipeCostCard[]>('/api/costing/recipes', { params: { includeDeleted } });
+  // summary: each card without its ingredient lines (a list's), every figure kept.
+  recipes(includeDeleted = false, summary = false): Observable<RecipeCostCard[]> {
+    return this.http.get<RecipeCostCard[]>('/api/costing/recipes', { params: summary ? { includeDeleted, summary } : { includeDeleted } });
   }
 
   recipeCardById(recipeId: string): Observable<RecipeCostCard> {
@@ -1863,8 +1924,9 @@ export class CostingApi {
     return this.http.post<{ id: string; catalogItemId: number | null }>(`/api/inventory/recipes/${recipeId}/restore`, { name });
   }
 
-  menu(): Observable<RecipeCostCard[]> {
-    return this.http.get<RecipeCostCard[]>('/api/costing/menu');
+  // summary: each card without its ingredient lines (a list's), every figure kept.
+  menu(summary = false): Observable<RecipeCostCard[]> {
+    return this.http.get<RecipeCostCard[]>('/api/costing/menu', summary ? { params: { summary } } : {});
   }
 
   recipeCard(kind: RecipeTargetKind, catalogItemId: number, variantId: number | null): Observable<RecipeCostCard> {
@@ -2120,8 +2182,9 @@ export class CostingApi {
     return this.http.post<PurchaseOrderSaved[]>('/api/inventory/purchase-orders/batch', { orders });
   }
 
-  purchaseInvoices(status: PurchaseInvoiceStatus): Observable<PurchaseInvoiceSummary[]> {
-    return this.http.get<PurchaseInvoiceSummary[]>('/api/inventory/purchase-invoices', { params: { status } });
+  // Those of a status; dated within a period (from–to) when given, as the invoices list asks.
+  purchaseInvoices(status: PurchaseInvoiceStatus, period?: { from: string; to: string }): Observable<PurchaseInvoiceSummary[]> {
+    return this.http.get<PurchaseInvoiceSummary[]>('/api/inventory/purchase-invoices', { params: period ? { status, ...period } : { status } });
   }
 
   // Null for an invoice not saved yet (404, and only 404).

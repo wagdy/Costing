@@ -102,7 +102,8 @@ describe('the recipes', () => {
 
   // A manager approves deletions; anyone else (an accountant) asks for them. Whoever works the
   // menu (its tab, and changing stock records) puts a recipe on it.
-  async function render({ manager = true, menuTab = false, canManage = true, tabs = null as string[] | null } = {}) {
+  // directory: left on the groups it opens on; else every recipe's (All), as the list tests read it.
+  async function render({ manager = true, menuTab = false, canManage = true, tabs = null as string[] | null, directory = false } = {}) {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
@@ -128,6 +129,10 @@ describe('the recipes', () => {
     const fixture = TestBed.createComponent(RecipesPage);
     await fixture.whenStable();
     fixture.detectChanges();
+    if (!directory) {
+      (fixture.componentInstance as unknown as Record<string, any>)['openGroup']('*');
+      fixture.detectChanges();
+    }
     const el = fixture.nativeElement as HTMLElement;
     const rows = () => {
       fixture.detectChanges();
@@ -152,7 +157,7 @@ describe('the recipes', () => {
 
   it('exports the recipes to Excel, and imports a sheet in the dialog, reading the list again when it changed it', async () => {
     const { el, page } = await render();
-    expect([...el.querySelectorAll('.toolbar button, .toolbar a')].map(text).slice(-3)).toEqual([
+    expect([...el.querySelectorAll('.toolbar button:not(.back), .toolbar a')].map(text).slice(-3)).toEqual([
       'download Export Excel تصدير إلى إكسل',
       'upload_file Import Excel استيراد من إكسل',
       'add Create New Recipe',
@@ -186,7 +191,7 @@ describe('the recipes', () => {
   it('lists the recipes, each linked to the menu or standalone, with View, Edit and Delete', async () => {
     const { el, rows } = await render();
 
-    expect(recipes).toHaveBeenCalledWith(true);
+    expect(recipes).toHaveBeenCalledWith(true, true);
     expect(rows().map((r) => [...r.querySelectorAll('td')].slice(0, 7).map(text))).toEqual([
       ['Classic Cheeseburger', 'Mains', 'Linked to menu: Classic Cheeseburgerمرتبطة بالمنيو', '1', 'L.E 120.00', 'L.E 30.00', '25.0%'],
       ['Smash trial', 'Uncategorized', 'Standalone / Off-menuمستقلة', '1', 'L.E 60.00 planned', 'L.E 30.00', '55.0%'],
@@ -398,7 +403,7 @@ describe('the recipes', () => {
       const { page } = await render();
 
       page['search'].set('صوصات');
-      expect(page['shown']()).toEqual([garlicDip]);
+      await vi.waitFor(() => expect(page['shown']()).toEqual([garlicDip]));
     });
   });
 
@@ -508,6 +513,32 @@ describe('the recipes', () => {
     });
   });
 
+  it('opens on the recipes by what they are, each menu category, the add-ons and those off the menu, and the prep items apart', async () => {
+    recipes.mockReturnValue(of([burger, trial, garlicDip, unsorted, old]));
+    const { el, rows, page } = await render({ directory: true });
+    expect([...el.querySelectorAll('.dir-card strong')].map(text)).toEqual(
+      expect.arrayContaining(['All recipes · كل الوصفات', 'Standalone / off-menu', 'Prep sub-recipes']),
+    );
+    expect(el.querySelector('a.dir-card')!.getAttribute('href')).toBe('/costing/recipes/prep');
+    expect(el.querySelector('table')).toBeNull();
+
+    page['openGroup']('standalone');
+    expect(rows().map((r) => text(r.querySelector('td')!))).toEqual(page['shown']().map((c: { recipe: string }) => c.recipe));
+    expect(page['shown']().every((c: { isStandalone: boolean }) => c.isStandalone)).toBe(true);
+    (el.querySelector('.toolbar .back') as HTMLButtonElement).click();
+    expect(rows()).toEqual([]);
+  });
+
+  it('shows a long list 25 at a time', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ ...trial, recipeId: `t${i}`, recipe: `Trial ${String(i + 1).padStart(2, '0')}` }));
+    recipes.mockReturnValue(of(many));
+    const { el, rows, page } = await render();
+    expect(rows().length).toBe(25);
+    expect(text(el.querySelector('.pager')!)).toContain('1–25 of 30');
+    page['pageNumber'].set(2);
+    expect(rows().map((r) => text(r.querySelector('td')!))).toEqual(['Trial 26', 'Trial 27', 'Trial 28', 'Trial 29', 'Trial 30']);
+  });
+
   it('offers the bulk swap to whoever writes recipes, and reads them again once it is done', async () => {
     open.mockReturnValue({ afterClosed: () => of({ recipes: 2, prepItems: 0 }) });
     const { el } = await render();
@@ -516,7 +547,7 @@ describe('the recipes', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(open).toHaveBeenCalledWith(BulkSwapDialog, expect.objectContaining({ data: { fromMaterialId: undefined } }));
-    expect(recipes).toHaveBeenCalledWith(true);
+    expect(recipes).toHaveBeenCalledWith(true, true);
 
     TestBed.resetTestingModule();
     const storekeeper = await render({ canManage: false });

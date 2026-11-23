@@ -23,6 +23,7 @@ import { FilterOption, FilterSelect } from '../shared/filter-select';
 import { SearchField } from '../shared/search-field';
 import { SortOption, SortState, smartMatch, sortItems } from '../shared/smart-search';
 import { SortControl } from '../shared/sort-control';
+import { Pager, PageSize, pageOf } from '../shared/pager';
 
 type ExpenseSort = 'name' | 'category' | 'spent' | 'last';
 
@@ -41,6 +42,7 @@ const expenseSorts: SortOption<ExpenseSort>[] = [
 @Component({
   selector: 'app-expense-items-page',
   imports: [
+    Pager,
     FilterSelect,
     SearchField,
     SortControl,
@@ -105,7 +107,7 @@ const expenseSorts: SortOption<ExpenseSort>[] = [
             </tr>
           </thead>
           <tbody>
-            @for (s of shown(); track s.id) {
+            @for (s of paged(); track s.id) {
               <tr [class.archived]="s.isArchived">
                 <td>
                   {{ s.name }}
@@ -169,6 +171,7 @@ const expenseSorts: SortOption<ExpenseSort>[] = [
           </tbody>
         </table>
       </div>
+      <app-pager [page]="pageNumber()" [pageSize]="pageSize" [total]="shown().length" (go)="pageNumber.set($event)" />
     }
   `,
   styleUrl: './costing.scss',
@@ -260,6 +263,11 @@ export class ExpenseItemsPage {
     }
     return [{ value: '', label: 'All · الكل', count: this.listed().length }, ...[...byId.values()].sort((a, b) => a.label.localeCompare(b.label))];
   });
+
+  // 25 a page.
+  protected readonly pageNumber = signal(1);
+  protected readonly pageSize = PageSize;
+  protected readonly paged = computed(() => pageOf(this.shown(), this.pageNumber(), PageSize));
 
   protected readonly shown = computed(() => {
     const found = this.listed().filter(

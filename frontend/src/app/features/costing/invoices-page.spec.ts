@@ -148,7 +148,8 @@ describe('the invoices history', () => {
   it('lists the posted invoices with their date, supplier, total, who entered them, the paper, and Show', async () => {
     const { el } = await history();
 
-    expect(purchaseInvoices).toHaveBeenCalledWith('Posted');
+    // Only this month's are asked for.
+    expect(purchaseInvoices).toHaveBeenCalledWith('Posted', { from: expect.stringMatching(/^\d{4}-\d{2}-01$/), to: expect.any(String) });
     const rows = [...el.querySelectorAll('tbody tr')];
     expect(rows.map((r) => [...r.querySelectorAll('td')].slice(0, 6).map(text))).toEqual([
       ['5 Oct 2026', 'Nile Farms', 'F-1001', 'L.E 100.00', 'From the safe', 'Omar'],

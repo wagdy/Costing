@@ -1,5 +1,5 @@
 import { DatePipe, formatDate } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxModule } from '@angular/material/checkbox';
@@ -21,6 +21,8 @@ import { showInvoice } from './invoice-view-dialog';
 import { FilterOption, FilterSelect } from '../shared/filter-select';
 import { SearchField } from '../shared/search-field';
 import { SortOption, SortState, smartMatch, sortItems } from '../shared/smart-search';
+import { Pager, PageSize, pageOf } from '../shared/pager';
+import { PeriodBar, periodDays } from './period-bar';
 import { SortControl } from '../shared/sort-control';
 
 type InvoiceSort = 'date' | 'total' | 'supplier';
@@ -34,9 +36,9 @@ const invoiceSorts: SortOption<InvoiceSort>[] = [
 // What an invoice bought: stock, expenses, or both.
 type InvoiceContents = 'stock' | 'expenses' | 'both';
 
-// Every posted supplier invoice, newest first: what came in, from whom, for how much, who
-// entered it, and whether the paper is on file. Show (or the row) opens the invoice as it was
-// posted, read-only, over the list.
+// The posted supplier invoices of a period (this month first), newest first: what came in, from
+// whom, for how much, who entered it, and whether the paper is on file. Show (or the row) opens the
+// invoice as it was posted, read-only, over the list. Only the period's are fetched, 25 a page.
 @Component({
   selector: 'app-invoices-page',
   imports: [
@@ -51,15 +53,20 @@ type InvoiceContents = 'stock' | 'expenses' | 'both';
     MatProgressBarModule,
     MatTooltipModule,
     MoneyPipe,
+    Pager,
+    PeriodBar,
     RouterLink,
     SearchField,
     SortControl,
   ],
   template: `
+    <div class="toolbar period">
+      <app-period-bar [(from)]="from" [(to)]="to" />
+    </div>
     @if (loading()) {
       <mat-progress-bar mode="indeterminate" />
     } @else if (error()) {
-      <p class="error">{{ error() }}</p>
+      <p class="error" role="alert">{{ error() }} <button mat-button type="button" (click)="reload()">Try again · إعادة المحاولة</button></p>
     } @else {
       <div class="toolbar smart">
         <app-search-field [(value)]="search" placeholder="Supplier or invoice number · المورد أو رقم الفاتورة" />
@@ -93,7 +100,7 @@ type InvoiceContents = 'stock' | 'expenses' | 'both';
             </tr>
           </thead>
           <tbody>
-            @for (inv of shown(); track inv.id) {
+            @for (inv of paged(); track inv.id) {
               <tr class="clickable" [class.voided]="inv.status === 'Voided'" [class.pending-deletion]="!!pendingOf(inv)" (click)="open(inv)">
                 <td class="nowrap">{{ date(inv) | date: 'd MMM y' }}</td>
                 <td>
@@ -156,6 +163,7 @@ type InvoiceContents = 'stock' | 'expenses' | 'both';
           </tbody>
         </table>
       </div>
+      <app-pager [page]="pageNumber()" [pageSize]="pageSize" [total]="shown().length" (go)="pageNumber.set($event)" />
     }
   `,
   styleUrl: './costing.scss',
@@ -270,7 +278,27 @@ export class InvoicesPage {
   // What was bought: voided invoices are not.
   protected readonly shownTotal = computed(() => this.shown().filter((i) => i.status !== 'Voided').reduce((sum, i) => sum + i.total, 0));
 
+  // The period whose invoices are fetched (this month first), and the page shown of them.
+  protected readonly from = signal(periodDays('month').from);
+  protected readonly to = signal(periodDays('month').to);
+  protected readonly pageNumber = signal(1);
+  protected readonly pageSize = PageSize;
+  protected readonly paged = computed(() => pageOf(this.shown(), this.pageNumber(), PageSize));
+
   constructor() {
+    // Another period: its invoices fetched; another filter or sort: back to the first page.
+    effect(() => {
+      this.from();
+      this.to();
+      untracked(() => void this.load());
+    });
+    effect(() => {
+      this.shown();
+      untracked(() => this.pageNumber.set(1));
+    });
+  }
+
+  protected reload(): void {
     void this.load();
   }
 
@@ -331,19 +359,30 @@ export class InvoicesPage {
     viewInvoicePaper(this.dialog, invoiceId, fileName);
   }
 
+  private loads = 0;
+
   private async load(): Promise<void> {
+    const period = { from: this.from(), to: this.to() };
+    const ticket = ++this.loads;
     void this.approvals.refresh();
+    this.error.set(null);
     try {
       const [posted, voided] = await Promise.all([
-        firstValueFrom(this.api.purchaseInvoices('Posted')),
-        firstValueFrom(this.api.purchaseInvoices('Voided')),
+        firstValueFrom(this.api.purchaseInvoices('Posted', period)),
+        firstValueFrom(this.api.purchaseInvoices('Voided', period)),
       ]);
       // Each as the till lists them, newest posted first; the voided after.
-      this.invoices.set([...posted, ...voided]);
+      if (ticket === this.loads) {
+        this.invoices.set([...posted, ...voided]);
+      }
     } catch (error) {
-      this.error.set(errorMessage(error, 'The invoices could not be loaded.'));
+      if (ticket === this.loads) {
+        this.error.set(errorMessage(error, 'The invoices could not be loaded. · تعذر تحميل الفواتير.'));
+      }
     } finally {
-      this.loading.set(false);
+      if (ticket === this.loads) {
+        this.loading.set(false);
+      }
     }
   }
 }

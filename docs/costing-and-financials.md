@@ -33,6 +33,17 @@ Users, Company Settings and each user's own account are in the top bar.
 
 ## Finding, sorting and entering
 
+**Long lists a page at a time.** Raw materials, Menu and Recipes open on their categories (a card
+each, with how many it holds; the materials' with their stock value too), and a category shows its
+rows 25 a page. The search at the top finds a row in every category at once (once the typing
+stops), and clearing it goes back to where it was. Raw materials and Menu are paged by the server
+(`GET /api/costing/materials/directory`, `/materials/page`, `/materials/ids`; `GET /api/menu?items=false`,
+`/api/menu/items`), so a page is all that is sent; Menu hides its deleted items behind **Show
+deleted**. The recipe lists read each card without its ingredient lines (`?summary=true`). The
+invoices list reads one period (this month first); production, stock counts, purchase orders and
+expense items show 25 a page.
+
+
 Every list (raw materials, recipes, prep items, the menu, invoices, expense items, stock counts and
 waste) has one toolbar: an instant search by name, Arabic name or code (Arabic letter forms and
 Arabic-Indic digits are read alike, and every word typed must match somewhere), filter pills for what
@@ -972,7 +983,7 @@ day** (`LastClosedDate`) is the latest submitted, and the **next expected day**
 **On End of the day**, the date is locked to the next expected day once a day is closed (a lock
 on the date field), with the banner *The last closed day was Mon 2 Nov 2026. You are currently
 closing Tue 3 Nov 2026. You must close days in exact order.* and its Arabic (آخر يوم تم إغلاقه هو
-…، يجب إغلاق يوم … أولاً). A day opened from Recent days is read as it is; one out of order cannot
+…، يجب إغلاق يوم … أولاً). A day opened from Open closing by date (عرض تقفيل تاريخ محدد: Today, Yesterday or any date, only that day fetched) is read as it is; one out of order cannot
 be reviewed (*Close … first*) and **Go to** returns to the day to close. With every day closed up
 to today the page shows the last one, and Review & confirm is disabled with *All days are closed
 up to today. Come back tomorrow.* (تم تقفيل جميع الأيام حتى تاريخ اليوم). The warnings are shown
@@ -1016,7 +1027,7 @@ a power cut. On the blank page of the day to close next, **Mark as Closed/Off Da
 maintenance*) and closes it as a submitted day with nothing on it (`IsClosedDay`,
 `ClosedDayReason`): no sales report, no Z report, nothing to post or take in. The next day is then
 the one to close, and the page opens on it. A closed day is shown as **Closed day · يوم مغلق** with
-its reason on End of the day, Recent days and Daily summaries, and is undone like any day (the last
+its reason on End of the day, Open closing by date and Daily summaries, and is undone like any day (the last
 closed, by a manager), becoming an ordinary draft again.
 
 - Only the day to close next (the same order rules: never a day to come, never in the books

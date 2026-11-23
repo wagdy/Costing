@@ -36,17 +36,20 @@ public sealed record AddOnDto(int Id, string Name, string? NameAr, decimal Price
 
 public sealed record MenuDto(IReadOnlyList<MenuCategoryDto> Categories, IReadOnlyList<MenuItemDto> Items, IReadOnlyList<AddOnDto> AddOns);
 
-// Deleted items and add-ons too, marked: a recipe or a sale may name one.
-public sealed record GetMenuQuery : IRequest<MenuDto>;
+// Deleted items and add-ons too, marked: a recipe or a sale may name one. Without its items
+// (IncludeItems false): the categories with their counts and the add-ons, for a screen that pages
+// the items (GetMenuItemsPageQuery).
+public sealed record GetMenuQuery(bool IncludeItems = true) : IRequest<MenuDto>;
 
 internal sealed class GetMenuHandler(IMenuRepository menu) : IRequestHandler<GetMenuQuery, MenuDto>
 {
-    public async Task<MenuDto> Handle(GetMenuQuery request, CancellationToken cancellationToken) => await MenuReader.ReadAsync(menu, cancellationToken);
+    public async Task<MenuDto> Handle(GetMenuQuery request, CancellationToken cancellationToken) =>
+        await MenuReader.ReadAsync(menu, cancellationToken, request.IncludeItems);
 }
 
 internal static class MenuReader
 {
-    public static async Task<MenuDto> ReadAsync(IMenuRepository menu, CancellationToken cancellationToken)
+    public static async Task<MenuDto> ReadAsync(IMenuRepository menu, CancellationToken cancellationToken, bool includeItems = true)
     {
         var items = await menu.GetItemsAsync(cancellationToken);
         var counts = items.Where(i => !i.IsDeleted).GroupBy(i => i.Category, StringComparer.OrdinalIgnoreCase)
@@ -55,8 +58,41 @@ internal static class MenuReader
             .Select(c => new MenuCategoryDto(c.Id, c.Name, c.NameAr, c.DisplayOrder, counts.GetValueOrDefault(c.Name)))
             .ToList();
         return new MenuDto(
-            categories, items.Select(MenuItemDto.From).ToList(),
+            categories, includeItems ? items.Select(MenuItemDto.From).ToList() : [],
             (await menu.GetAddOnsAsync(cancellationToken)).Select(AddOnDto.From).ToList());
+    }
+}
+
+// The menu's items a page at a time (the Menu screen): of a category (none: all), matching a search
+// (name, Arabic name, number or category), the deleted ones only when asked for (Deleted), sorted as
+// the menu lists them or by name, category, price or number. Deleted: how many are deleted in all,
+// for the screen's "Show deleted".
+public sealed record MenuItemsPage(IReadOnlyList<MenuItemDto> Items, int Total, int Page, int PageSize, int Deleted);
+
+public sealed record GetMenuItemsPageQuery(
+    string? Category, string? Search, bool Deleted, string? Sort, bool Descending, int? Page, int? PageSize) : IRequest<MenuItemsPage>;
+
+internal sealed class GetMenuItemsPageHandler(IMenuRepository menu) : IRequestHandler<GetMenuItemsPageQuery, MenuItemsPage>
+{
+    public async Task<MenuItemsPage> Handle(GetMenuItemsPageQuery request, CancellationToken cancellationToken)
+    {
+        var all = await menu.GetItemsAsync(cancellationToken);
+        var place = all.Select((item, index) => (item.Id, index)).ToDictionary(x => x.Id, x => x.index);
+        var category = request.Category?.Trim();
+        var found = all.Where(i => i.IsDeleted == request.Deleted
+            && (string.IsNullOrEmpty(category) || string.Equals(i.Category, category, StringComparison.OrdinalIgnoreCase))
+            && SmartSearch.Matches(request.Search, i.Name, i.NameAr, i.Id, i.Category));
+        var sorted = ListOrder.Sort(found, i => request.Sort switch
+        {
+            "name" => i.Name,
+            "category" => i.Category,
+            // Sold by size: by its lowest.
+            "price" => i.Variants.Count > 0 ? i.Variants.Min(v => v.Price) : i.Price,
+            "code" => i.Id,
+            _ => (IComparable)place[i.Id],
+        }, request.Descending, i => i.Name);
+        var page = Paging.Of(sorted, request.Page, request.PageSize);
+        return new MenuItemsPage(page.Items.Select(MenuItemDto.From).ToList(), page.Total, page.Page, page.PageSize, all.Count(i => i.IsDeleted));
     }
 }
 

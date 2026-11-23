@@ -7,6 +7,11 @@ public interface IPurchaseInvoiceRepository : IRepository<PurchaseInvoice>
 {
     Task<IReadOnlyList<PurchaseInvoice>> GetByStatusAsync(PurchaseInvoiceStatus status, CancellationToken cancellationToken = default);
 
+    // Those of a status dated within a period: by the date on the supplier's paper, else by when it
+    // was posted (or entered), between the two instants.
+    Task<IReadOnlyList<PurchaseInvoice>> GetByStatusAsync(
+        PurchaseInvoiceStatus status, DateOnly from, DateOnly to, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default);
+
     // For each supplier on an invoice: how many invoices (drafts too), and what the posted ones came to.
     Task<IReadOnlyDictionary<Guid, SupplierUse>> GetSupplierUseAsync(CancellationToken cancellationToken = default);
 

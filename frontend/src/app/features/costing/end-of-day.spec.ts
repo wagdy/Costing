@@ -173,12 +173,39 @@ describe('the end of the day', () => {
     URL.revokeObjectURL = vi.fn();
   });
 
+  it('looks a day\'s closing up by its date, Today or Yesterday at a tap, fetching only that day, and says when there is none', async () => {
+    const { fixture, el, page } = await render();
+    const lookup = () => el.querySelector('section.lookup')!;
+    expect(text(lookup())).toContain('Open closing by date عرض تقفيل تاريخ محدد');
+    expect(lookup().querySelector('table')).toBeNull();
+
+    // Yesterday: none recorded.
+    api.days.mockReturnValue(of([]));
+    [...lookup().querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b).includes('Yesterday'))!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.days).toHaveBeenLastCalledWith('2026-11-03', '2026-11-03');
+    expect(text(lookup())).toContain('لا يوجد تقفيل مسجل لهذا التاريخ');
+
+    // A date with a closing: its row, opened with a tap.
+    api.days.mockReturnValue(of([day({ date: '2026-11-01', status: 'Submitted' })]));
+    await page['lookUp']('2026-11-01');
+    fixture.detectChanges();
+    expect(api.days).toHaveBeenLastCalledWith('2026-11-01', '2026-11-01');
+    expect(lookup().querySelectorAll('tbody tr').length).toBe(1);
+    expect(text(lookup().querySelector('tbody tr')!)).toContain('Sun 1 Nov');
+    api.day.mockReturnValue(of(day({ date: '2026-11-01', status: 'Submitted' })));
+    [...lookup().querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b).includes('Open'))!.click();
+    await vi.waitFor(() => expect(api.day).toHaveBeenLastCalledWith('2026-11-01'));
+  });
+
   it('opens on the business day with its three sections, each invoice with its photo, and each section counted and added up', async () => {
     api.day.mockReturnValue(of(day({ invoices: threeInvoices })));
     const { el } = await render();
 
     expect(api.day).toHaveBeenCalledWith('2026-11-04');
-    expect(api.days).toHaveBeenCalledWith('2026-10-22', '2026-11-04');
+    // No history is fetched on opening: a past day's closing is looked up by its date.
+    expect(api.days).not.toHaveBeenCalled();
     expect([...el.querySelectorAll('section.step h3')].map(text)).toEqual([
       '2 Cash purchase & expense invoices تسجيل فواتير مشتريات ومصروفات نقدية',
       '3 Credit / on-account invoices تسجيل فواتير آجل',
@@ -402,7 +429,7 @@ describe('the end of the day', () => {
     ]);
     expect(el.querySelector<HTMLButtonElement>('.submit-bar button')!.disabled).toBe(false);
 
-    // Today opened from Recent days: not handed in before the 3rd; the way back offered.
+    // Today opened from Open closing by date: not handed in before the 3rd; the way back offered.
     await page['choose']('2026-11-04');
     fixture.detectChanges();
     expect(el.querySelector<HTMLButtonElement>('.submit-bar button')!.disabled).toBe(true);

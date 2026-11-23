@@ -411,3 +411,41 @@ table.grid {
     color: var(--mat-sys-on-surface-variant);
   }
 }
+
+// ---- Overlays: always solid, on every browser (iPad Safari included) ----
+// Every floating surface gets an opaque background of its own, whatever the theme's variables do:
+// a dialog never shows the page through it, a list never sits see-through over the buttons below.
+.cdk-overlay-dark-backdrop {
+  background: rgb(15 23 42 / 45%);
+}
+.mat-mdc-dialog-container .mat-mdc-dialog-surface,
+.mat-mdc-dialog-container .mdc-dialog__surface {
+  background-color: #ffffff;
+}
+.mat-mdc-select-panel,
+.mat-mdc-autocomplete-panel,
+.mat-mdc-menu-panel,
+.mat-datepicker-content,
+.mat-mdc-select-panel.mdc-menu-surface,
+.mat-mdc-autocomplete-panel.mdc-menu-surface {
+  background-color: #ffffff !important;
+  border: 1px solid var(--app-slate-200, #e2e8f0);
+  box-shadow: 0 16px 32px -12px rgb(15 23 42 / 30%) !important;
+}
+.mat-datepicker-content .mat-calendar {
+  background-color: #ffffff;
+}
+// A list long enough to scroll inside itself, even with the iPad's keyboard taking half the screen.
+.mat-mdc-select-panel,
+.mat-mdc-autocomplete-panel {
+  max-height: min(320px, 45dvh) !important;
+  overscroll-behavior: contain;
+}
+// Tooltips: none on a touch screen, where a tap leaves one stuck over the page (every button that
+// needs it also has its label).
+@media not ((hover: hover) and (pointer: fine)) {
+  .mat-mdc-tooltip-panel,
+  .mat-mdc-tooltip {
+    display: none !important;
+  }
+}

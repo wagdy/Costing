@@ -205,11 +205,14 @@ public sealed record PurchaseInvoiceSummaryDto(
     Guid? PurchaseOrderId = null);
 
 // Posted invoices newest first, or the drafts.
-public sealed record GetPurchaseInvoicesQuery(PurchaseInvoiceStatus Status) : IRequest<IReadOnlyList<PurchaseInvoiceSummaryDto>>;
+// Those of a status; within a period (From–To, by the paper's date) when one is given, as the
+// invoices list asks (a month at a time), so it never reads the whole history.
+public sealed record GetPurchaseInvoicesQuery(PurchaseInvoiceStatus Status, DateOnly? From = null, DateOnly? To = null)
+    : IRequest<IReadOnlyList<PurchaseInvoiceSummaryDto>>;
 
 internal sealed class GetPurchaseInvoicesQueryHandler(
     IPurchaseInvoiceRepository invoices, ISupplierRepository suppliers, ISafeTransactionRepository safe, IApprovalRequestRepository requests,
-    ICurrentBranch branch)
+    ICurrentBranch branch, IBusinessCalendar calendar)
     : IRequestHandler<GetPurchaseInvoicesQuery, IReadOnlyList<PurchaseInvoiceSummaryDto>>
 {
     public async Task<IReadOnlyList<PurchaseInvoiceSummaryDto>> Handle(GetPurchaseInvoicesQuery request, CancellationToken cancellationToken)
@@ -217,7 +220,12 @@ internal sealed class GetPurchaseInvoicesQueryHandler(
         // Archived ones too: an invoice keeps showing who it was from.
         var names = (await suppliers.GetAllAsync(cancellationToken)).ToDictionary(s => s.Id, s => s.Name);
         // The branch's own, when the company has several.
-        var listed = await branch.NarrowAsync(await invoices.GetByStatusAsync(request.Status, cancellationToken), cancellationToken);
+        if (request.From is { } f && request.To is { } t && f > t)
+            throw new DomainException("The period ends before it starts. · الفترة تنتهي قبل أن تبدأ.");
+        var found = request.From is { } from && request.To is { } to
+            ? await invoices.GetByStatusAsync(request.Status, from, to, calendar.Bounds(from).FromUtc, calendar.Bounds(to).ToUtc, cancellationToken)
+            : await invoices.GetByStatusAsync(request.Status, cancellationToken);
+        var listed = await branch.NarrowAsync(found, cancellationToken);
         var paid = await safe.PaidInvoicesAsync(listed.Select(i => i.Id).ToList(), cancellationToken);
         var pending = (await requests.GetPendingAsync(cancellationToken)).Where(r => r.Module == ApprovalModule.Treasury).Select(r => r.RecordId).ToHashSet();
         return listed

@@ -144,8 +144,9 @@ public sealed class InventoryController(ISender sender) : ControllerBase
     [CostingTab(CostingTabs.Purchases)]
     [Authorize(Policy = Permissions.InventoryManage)]
     public Task<IReadOnlyList<PurchaseInvoiceSummaryDto>> GetPurchaseInvoices(
-        [FromQuery] PurchaseInvoiceStatus status = PurchaseInvoiceStatus.Posted, CancellationToken cancellationToken = default) =>
-        sender.Send(new GetPurchaseInvoicesQuery(status), cancellationToken);
+        [FromQuery] PurchaseInvoiceStatus status = PurchaseInvoiceStatus.Posted, [FromQuery] DateOnly? from = null, [FromQuery] DateOnly? to = null,
+        CancellationToken cancellationToken = default) =>
+        sender.Send(new GetPurchaseInvoicesQuery(status, from, to), cancellationToken);
 
     [HttpGet("purchase-invoices/{invoiceId:guid}")]
     [CostingTab(CostingTabs.Purchases)]

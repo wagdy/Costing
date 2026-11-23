@@ -185,6 +185,14 @@ internal sealed class PurchaseInvoiceRepository(CostingDbContext db) : IPurchase
     public async Task<IReadOnlyList<PurchaseInvoice>> GetByStatusAsync(PurchaseInvoiceStatus status, CancellationToken cancellationToken = default) =>
         await WithLines.AsNoTracking().Where(i => i.Status == status).ToListAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<PurchaseInvoice>> GetByStatusAsync(
+        PurchaseInvoiceStatus status, DateOnly from, DateOnly to, DateTime fromUtc, DateTime toUtc, CancellationToken cancellationToken = default) =>
+        await WithLines.AsNoTracking()
+            .Where(i => i.Status == status && (i.InvoiceDate != null
+                ? i.InvoiceDate >= from && i.InvoiceDate <= to
+                : (i.PostedAtUtc ?? i.CreatedAtUtc) >= fromUtc && (i.PostedAtUtc ?? i.CreatedAtUtc) < toUtc))
+            .ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyDictionary<Guid, SupplierUse>> GetSupplierUseAsync(CancellationToken cancellationToken = default)
     {
         var invoices = await db.PurchaseInvoices.AsNoTracking()

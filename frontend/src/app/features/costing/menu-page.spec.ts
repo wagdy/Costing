@@ -4,7 +4,8 @@ import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dial
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
-import { Menu, MenuItem, MenuSalesApi } from '../../core/costing/menu-sales.api';
+import { Menu, MenuItem, MenuItemsQuery, MenuSalesApi } from '../../core/costing/menu-sales.api';
+import { smartMatch } from '../shared/smart-search';
 import { NotifyService } from '../../core/ui/notify.service';
 import { MenuItemDialog, MenuPage } from './menu-page';
 
@@ -32,8 +33,19 @@ const menu: Menu = {
   addOns: [{ id: 3, name: 'Cheese', nameAr: 'جبنة', price: 15, isDeleted: false }],
 };
 
+// The server's side of the Menu screen over the items held here: the menu without its items, and
+// its items a page at a time (a category, a search, the deleted ones only), in the menu's order.
+let served: MenuItem[] = menu.items;
+const menuItems = (q: MenuItemsQuery) => {
+  const rows = served.filter(
+    (i) => i.isDeleted === !!q.deleted && (!q.category || i.category === q.category) && smartMatch(q.search ?? '', i.name, i.nameAr, i.id, i.category),
+  );
+  const [page, size] = [q.page ?? 1, q.pageSize ?? 25];
+  return of({ items: rows.slice((page - 1) * size, page * size), total: rows.length, page, pageSize: size, deleted: served.filter((i) => i.isDeleted).length });
+};
+
 describe('the menu', () => {
-  const api = { menu: vi.fn(), importMenu: vi.fn(), deleteItem: vi.fn(), restoreItem: vi.fn() };
+  const api = { menuSummary: vi.fn(), menuItems: vi.fn(menuItems), importMenu: vi.fn(), deleteItem: vi.fn(), restoreItem: vi.fn() };
   const notify = { info: vi.fn(), error: vi.fn() };
   const open = vi.fn();
 
@@ -51,6 +63,11 @@ describe('the menu', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
+    const settle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
     const rows = () => {
       fixture.detectChanges();
       // Its code, name, category, price, sizes (each its own line) and add-ons.
@@ -58,11 +75,19 @@ describe('the menu', () => {
         [...r.querySelectorAll('td')].slice(0, 6).map((td, i) => (i === 4 ? [...td.querySelectorAll('div')].map(text).join(' | ') || text(td) : text(td))),
       );
     };
-    return { el, rows, page: fixture.componentInstance as unknown as Record<string, any> };
+    const page = fixture.componentInstance as unknown as Record<string, any>;
+    // Every category's items (All).
+    const openAll = async () => {
+      page['openCategory']('*');
+      await settle();
+    };
+    return { el, rows, page, settle, openAll };
   }
 
   beforeEach(() => {
-    api.menu.mockReset().mockReturnValue(of(menu));
+    served = menu.items;
+    api.menuSummary.mockReset().mockReturnValue(of({ ...menu, items: [] }));
+    api.menuItems.mockClear();
     api.importMenu.mockReset();
     api.restoreItem.mockReset().mockReturnValue(of(grill));
     notify.info.mockReset();
@@ -70,30 +95,64 @@ describe('the menu', () => {
     open.mockReset();
   });
 
-  it('lists each item by its code, its sizes by theirs, priced by its own or its add-ons', async () => {
+  it('opens on its categories with their counts, and asks for no items until one is chosen', async () => {
     const { el, rows } = await render();
 
-    expect(rows()).toEqual([
-      ['6101', 'Margheritaمارجريتا', 'Pizza', '—', '6101-1 · Medium · L.E 160.00 | 6101-2 · Large · L.E 180.00', 'Cheese'],
-      ['20', 'LemonadeNot on saleغير متاح', 'Drinks', 'L.E 30.00', '—', '—'],
-      ['30', 'Mixed grillDeletedمحذوف', 'Grill', 'By add-ons', '—', '—'],
-    ]);
+    expect([...el.querySelectorAll('.dir-card strong')].map(text)).toEqual(['All items · كل الأصناف', 'Pizza', 'Drinks', 'Grill']);
+    expect(text(el.querySelectorAll('.dir-card')[1])).toContain('1 item');
+    expect(rows()).toEqual([]);
+    // Only how many are deleted is asked for, for the toggle.
+    expect(api.menuItems).toHaveBeenCalledTimes(1);
+    expect(api.menuItems).toHaveBeenCalledWith({ deleted: true, pageSize: 1 });
+    expect(text(el.querySelector('.show-deleted')!)).toContain('Show deleted · المحذوفة (1)');
     // Each category with how many items it has; one with none can be deleted.
     expect([...el.querySelectorAll('.categories .chip')].map((c) => [text(c.querySelector('.count')!), c.querySelectorAll('button').length])).toEqual([
       ['1', 1], ['1', 1], ['0', 2],
     ]);
+  });
+
+  it('lists each item by its code, its sizes by theirs, priced by its own or its add-ons, the deleted ones behind their toggle', async () => {
+    const { el, rows, page, settle, openAll } = await render();
+    await openAll();
+
+    expect(rows()).toEqual([
+      ['6101', 'Margheritaمارجريتا', 'Pizza', '—', '6101-1 · Medium · L.E 160.00 | 6101-2 · Large · L.E 180.00', 'Cheese'],
+      ['20', 'LemonadeNot on saleغير متاح', 'Drinks', 'L.E 30.00', '—', '—'],
+    ]);
+    page['showDeleted'].set(true);
+    await settle();
+    expect(rows()).toEqual([['30', 'Mixed grillDeletedمحذوف', 'Grill', 'By add-ons', '—', '—']]);
     expect([...el.querySelectorAll('table[aria-label="Add-ons"] tbody td')].slice(0, 3).map(text)).toEqual(['A3', 'Cheeseجبنة', 'L.E 15.00']);
   });
 
-  it('finds an item by its name, its Arabic name or its code, in a category', async () => {
-    const { rows, page } = await render();
+  it('pages a long category 25 at a time', async () => {
+    served = Array.from({ length: 30 }, (_, i) => item({ id: 100 + i, name: `Pizza ${i + 1}` }));
+    const { el, rows, page, settle } = await render();
+    page['openCategory']('Pizza');
+    await settle();
+    expect(rows().length).toBe(25);
+    expect(api.menuItems).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'Pizza', page: 1, pageSize: 25 }));
+    page['pageNumber'].set(2);
+    await settle();
+    expect(rows().map((r) => r[0])).toEqual(['125', '126', '127', '128', '129']);
+    expect(text(el.querySelector('.pager')!)).toContain('26–30 of 30');
+  });
+
+  it('finds an item by its name, its Arabic name or its code, in every category, then in a category', async () => {
+    const { rows, page, settle } = await render();
 
     page['query'].set('مارج');
-    expect(rows().map((r) => r[0])).toEqual(['6101']);
+    await vi.waitFor(async () => {
+      await settle();
+      expect(rows().map((r) => r[0])).toEqual(['6101']);
+    });
     page['query'].set('20');
-    expect(rows().map((r) => r[0])).toEqual(['20']);
-    page['query'].set('');
-    page['category'].set('Drinks');
+    await vi.waitFor(async () => {
+      await settle();
+      expect(rows().map((r) => r[0])).toEqual(['20']);
+    });
+    page['openCategory']('Drinks');
+    await settle();
     expect(rows().map((r) => r[0])).toEqual(['20']);
     expect(page['categoryFilters']().map((f: { label: string; count: number }) => `${f.label} ${f.count}`)).toEqual([
       'All · الكل 2', 'Pizza 1', 'Drinks 1', 'Grill 0',
@@ -124,8 +183,9 @@ describe('the menu', () => {
 
   it('marks a combo offer and sends its changes to Recipes, never changing it here', async () => {
     const duo = item({ id: 9001, name: 'Burger duo', category: 'Combos & offers', price: 250, comboOfferId: 'duo' });
-    api.menu.mockReturnValue(of({ ...menu, items: [...menu.items, duo] }));
-    const { el } = await render();
+    served = [...menu.items, duo];
+    const { el, openAll } = await render();
+    await openAll();
     const row = [...el.querySelectorAll('tbody tr')].find((r) => text(r).includes('Burger duo'))!;
     expect(text(row)).toContain('Comboعرض مجمع');
     expect(row.querySelectorAll('button')).toHaveLength(0);

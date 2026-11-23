@@ -2,7 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatDialog } from '@angular/material/dialog';
 import { of, throwError } from 'rxjs';
-import { CostingApi, MaterialCost, RawMaterialImportResult } from '../../core/costing/costing.api';
+import { CostingApi, MaterialCost, MaterialQuery, RawMaterialImportResult } from '../../core/costing/costing.api';
+import { smartMatch } from '../shared/smart-search';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Approvals } from './approvals';
 import { MaterialHistoryDialog } from './material-history-dialog';
@@ -20,8 +21,49 @@ const result: RawMaterialImportResult = {
 
 const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
 
+// The server's side of the Raw materials screen, over a list held here: its directory (each
+// category with its count), its pages (category, unit, station, search; by name; 25 a page), and the
+// ids a query finds. A material with no station of its own is the shared station's, as on the server.
+function fakeServer(list: MaterialCost[], stations: { id: string; isShared: boolean }[] = []) {
+  const stationOf = (id: string | null | undefined) =>
+    id && stations.some((s) => s.id === id) ? id : (stations.find((s) => s.isShared)?.id ?? '');
+  const scoped = (q: MaterialQuery) =>
+    list.filter((m) => (!q.categoryId || m.categoryId === q.categoryId) && smartMatch(q.search ?? '', m.name, m.code, m.category));
+  const found = (q: MaterialQuery) =>
+    scoped(q)
+      .filter((m) => (!q.unit || m.unit === q.unit) && (!q.station || (q.station === '(no-station)' ? stationOf(m.kitchenStationId) === '' : stationOf(m.kitchenStationId) === q.station)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  const count = <K extends string>(rows: MaterialCost[], key: (m: MaterialCost) => K) =>
+    rows.reduce<Record<string, number>>((all, m) => ({ ...all, [key(m)]: (all[key(m)] ?? 0) + 1 }), {});
+  return {
+    materialDirectory: vi.fn(() => {
+      const categories = Object.entries(count(list, (m) => m.categoryId ?? 'general')).map(([id, n]) => ({
+        id, name: list.find((m) => (m.categoryId ?? 'general') === id)?.category ?? 'General', count: n, stockValue: 0, needReorder: 0,
+      }));
+      return of({ total: list.length, stockValue: 0, categories });
+    }),
+    materialPage: vi.fn((q: MaterialQuery) => {
+      const rows = found(q);
+      const [page, size] = [q.page ?? 1, q.pageSize ?? 25];
+      return of({
+        items: rows.slice((page - 1) * size, page * size), total: rows.length, page, pageSize: size, stockValue: 0,
+        units: count(scoped(q), (m) => m.unit), stations: count(scoped(q), (m) => stationOf(m.kitchenStationId)),
+      });
+    }),
+    materialIds: vi.fn((q: MaterialQuery) => of(found(q).map((m) => m.id))),
+  };
+}
+
+// The page rendered and settled, and every material's category opened (All).
+async function openAll(fixture: { componentInstance: unknown; detectChanges(): void; whenStable(): Promise<unknown> }): Promise<void> {
+  (fixture.componentInstance as Record<string, any>)['openCategory']('*');
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+}
+
 describe('raw materials to and from Excel', () => {
-  const materials = vi.fn();
+  const materialDirectory = vi.fn();
   const rawMaterialsTemplate = vi.fn();
   const importRawMaterials = vi.fn();
   const exportRawMaterials = vi.fn();
@@ -31,7 +73,7 @@ describe('raw materials to and from Excel', () => {
   async function render() {
     TestBed.configureTestingModule({
       providers: [
-        { provide: CostingApi, useValue: { materials, rawMaterialsTemplate, importRawMaterials, exportRawMaterials } },
+        { provide: CostingApi, useValue: { materialDirectory, rawMaterialsTemplate, importRawMaterials, exportRawMaterials } },
         { provide: MatDialog, useValue: { open } },
         { provide: NotifyService, useValue: notify },
         { provide: Approvals, useValue: { refresh: vi.fn(), pendingFor: vi.fn() } },
@@ -44,7 +86,7 @@ describe('raw materials to and from Excel', () => {
   }
 
   beforeEach(() => {
-    materials.mockReset().mockReturnValue(of([]));
+    materialDirectory.mockReset().mockReturnValue(of({ total: 0, stockValue: 0, categories: [] }));
     rawMaterialsTemplate.mockReset().mockReturnValue(of(new Blob(['xlsx'])));
     importRawMaterials.mockReset().mockReturnValue(of(result));
     exportRawMaterials.mockReset().mockReturnValue(of(new Blob(['xlsx'])));
@@ -98,17 +140,17 @@ describe('raw materials to and from Excel', () => {
     data.template().subscribe();
     expect(importRawMaterials).toHaveBeenCalledWith(file);
     expect(rawMaterialsTemplate).toHaveBeenCalled();
-    expect(materials).toHaveBeenCalledTimes(2);
+    expect(materialDirectory).toHaveBeenCalledTimes(2);
 
     // Closed with nothing changed: not read again.
     open.mockReturnValue({ afterClosed: () => of(false) });
     await page['importExcel']();
-    expect(materials).toHaveBeenCalledTimes(2);
+    expect(materialDirectory).toHaveBeenCalledTimes(2);
   });
 });
 
 describe('changing a material', () => {
-  const materials = vi.fn();
+  const materialDirectory = vi.fn();
   const saveMaterial = vi.fn();
   const changeMaterialUnit = vi.fn();
   const open = vi.fn();
@@ -122,7 +164,7 @@ describe('changing a material', () => {
     open.mockReturnValue({ afterClosed: () => of(closedWith) });
     TestBed.configureTestingModule({
       providers: [
-        { provide: CostingApi, useValue: { materials, saveMaterial, changeMaterialUnit } },
+        { provide: CostingApi, useValue: { materialDirectory, saveMaterial, changeMaterialUnit } },
         { provide: MatDialog, useValue: { open } },
         { provide: NotifyService, useValue: notify },
         { provide: Approvals, useValue: approvals },
@@ -134,7 +176,7 @@ describe('changing a material', () => {
   }
 
   beforeEach(() => {
-    materials.mockReset().mockReturnValue(of([]));
+    materialDirectory.mockReset().mockReturnValue(of({ total: 0, stockValue: 0, categories: [] }));
     saveMaterial.mockReset().mockReturnValue(of({}));
     changeMaterialUnit.mockReset();
     notify.info.mockReset();
@@ -198,7 +240,7 @@ describe('a material’s purchase history from its row', () => {
     const tomatoes = row('tomatoes', 'Tomatoes', 'Purchased');
     TestBed.configureTestingModule({
       providers: [
-        { provide: CostingApi, useValue: { materials: () => of([tomatoes, row('sauce', 'Tomato sauce', 'Prep')]) } },
+        { provide: CostingApi, useValue: fakeServer([tomatoes, row('sauce', 'Tomato sauce', 'Prep')]) },
         { provide: MatDialog, useValue: { open } },
         { provide: NotifyService, useValue: { info: vi.fn(), error: vi.fn() } },
         { provide: Approvals, useValue: { refresh: vi.fn(), pendingFor: vi.fn() } },
@@ -206,7 +248,7 @@ describe('a material’s purchase history from its row', () => {
     });
     const fixture = TestBed.createComponent(MaterialsPage);
     await fixture.whenStable();
-    fixture.detectChanges();
+    await openAll(fixture);
     const el = fixture.nativeElement as HTMLElement;
 
     expect([...el.querySelectorAll('[aria-label^="Purchase history of"]')].map((b) => b.getAttribute('aria-label'))).toEqual(['Purchase history of Tomatoes']);
@@ -235,7 +277,7 @@ describe('a daily critical item (جرد يومي سريع), starred from its row
       isSpotCheckItem: false } as unknown as MaterialCost;
     TestBed.configureTestingModule({
       providers: [
-        { provide: CostingApi, useValue: { materials: () => of([beef]), setSpotCheck } },
+        { provide: CostingApi, useValue: { ...fakeServer([beef]), setSpotCheck } },
         { provide: MatDialog, useValue: { open } },
         { provide: NotifyService, useValue: { info, error: vi.fn() } },
         { provide: Approvals, useValue: { refresh: vi.fn(), pendingFor: vi.fn() } },
@@ -243,7 +285,7 @@ describe('a daily critical item (جرد يومي سريع), starred from its row
     });
     const fixture = TestBed.createComponent(MaterialsPage);
     await fixture.whenStable();
-    fixture.detectChanges();
+    await openAll(fixture);
     const el = fixture.nativeElement as HTMLElement;
     const star = () => el.querySelector<HTMLButtonElement>('[aria-label="Daily critical item: Beef"]')!;
 
@@ -273,16 +315,14 @@ describe('a material’s kitchen station (القسم التشغيلي)', () => {
 
   it('is filtered by, set in its row and given to every material shown at once', async () => {
     const info = vi.fn();
-    const assignMaterialsStation = vi.fn((ids: string[], stationId: string | null) => of({ assigned: ids.length, stationId }));
+    const list = [material('beef', 'Beef', 'grill'), material('milk', 'Milk', null), material('coffee', 'Coffee', null)];
+    const assignMaterialsStation = vi.fn((ids: string[], stationId: string | null) => {
+      list.forEach((m) => ids.includes(m.id) && (m.kitchenStationId = stationId));
+      return of({ assigned: ids.length, stationId });
+    });
     TestBed.configureTestingModule({
       providers: [
-        {
-          provide: CostingApi,
-          useValue: {
-            materials: () => of([material('beef', 'Beef', 'grill'), material('milk', 'Milk', null), material('coffee', 'Coffee', null)]),
-            stations: () => of(stations), assignMaterialsStation,
-          },
-        },
+        { provide: CostingApi, useValue: { ...fakeServer(list, stations), stations: () => of(stations), assignMaterialsStation } },
         { provide: MatDialog, useValue: { open: vi.fn() } },
         { provide: NotifyService, useValue: { info, error: vi.fn() } },
         { provide: Approvals, useValue: { refresh: vi.fn(), pendingFor: vi.fn() } },
@@ -290,23 +330,102 @@ describe('a material’s kitchen station (القسم التشغيلي)', () => {
     });
     const fixture = TestBed.createComponent(MaterialsPage);
     await fixture.whenStable();
-    fixture.detectChanges();
+    await openAll(fixture);
     const page = fixture.componentInstance as unknown as Record<string, any>;
+    const settle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
 
     // None given is the shared station's.
     expect(page['stationFilters']().map((o: { label: string; count: number }) => `${o.label} (${o.count})`)).toEqual([
       'All · الكل (3)', 'Grill · المشويات (1)', 'Shared / General · خامات مشتركة (2)',
     ]);
     page['station'].set('shared');
+    await settle();
     expect(page['shown']().map((m: MaterialCost) => m.name)).toEqual(['Coffee', 'Milk']);
 
-    // Every material shown given the bar at once.
-    await page['setStation'](page['shown'](), 'bar');
+    // Every material shown, on every page, given the bar at once.
+    await page['setStationForAll']('bar');
     expect(assignMaterialsStation).toHaveBeenCalledWith(['coffee', 'milk'], 'bar');
     expect(info).toHaveBeenLastCalledWith('2 materials: Bar & Barista.');
     page['station'].set('bar');
+    await settle();
     expect(page['shown']().map((m: MaterialCost) => m.name)).toEqual(['Coffee', 'Milk']);
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).querySelector('[aria-label="Station of Coffee"]')).not.toBeNull();
   });
 });
+
+describe('the raw materials, a category and a page at a time', () => {
+  const material = (i: number, categoryId: string, category: string) =>
+    ({ id: `m${i}`, name: `${category} ${String(i).padStart(2, '0')}`, kind: 'Purchased', code: `RM-${i}`, category, categoryId, unit: 'Gram',
+      purchaseUnit: 'kg', purchaseUnitSize: 1000, costPerPurchaseUnit: 10, defaultYieldPercent: 100, quantityOnHand: 0, stockValue: 0,
+      lastPurchaseCostPerPurchaseUnit: null }) as unknown as MaterialCost;
+  // 30 dry goods and 2 barista items.
+  const list = [...Array.from({ length: 30 }, (_, i) => material(i + 1, 'dry', 'Dry')), material(31, 'barista', 'Barista'), material(32, 'barista', 'Barista')];
+
+  async function render() {
+    const server = fakeServer(list);
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: CostingApi, useValue: server },
+        { provide: MatDialog, useValue: { open: vi.fn() } },
+        { provide: NotifyService, useValue: { info: vi.fn(), error: vi.fn() } },
+        { provide: Approvals, useValue: { refresh: vi.fn(), pendingFor: vi.fn() } },
+      ],
+    });
+    const fixture = TestBed.createComponent(MaterialsPage);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const settle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const rows = () => [...el.querySelectorAll('tbody tr td:nth-child(2)')].map(text);
+    return { el, page: fixture.componentInstance as unknown as Record<string, any>, server, settle, rows };
+  }
+
+  it('opens on its categories, with their counts, and asks for no rows until one is chosen', async () => {
+    const { el, server, rows } = await render();
+    expect([...el.querySelectorAll('.dir-card strong')].map(text)).toEqual(['All materials · كل الخامات', 'Dry', 'Barista']);
+    expect(text(el.querySelectorAll('.dir-card')[1])).toContain('30 materials');
+    expect(rows()).toEqual([]);
+    expect(server.materialPage).not.toHaveBeenCalled();
+  });
+
+  it('shows a category 25 a page, then the next page, and back to the categories', async () => {
+    const { el, server, settle, rows } = await render();
+    el.querySelectorAll<HTMLButtonElement>('.dir-card')[1].click();
+    await settle();
+    expect(server.materialPage).toHaveBeenLastCalledWith(expect.objectContaining({ categoryId: 'dry', page: 1, pageSize: 25 }));
+    expect(rows().length).toBe(25);
+    expect(text(el.querySelector('.pager')!)).toContain('1–25 of 30');
+
+    [...el.querySelectorAll<HTMLButtonElement>('.pager button')].find((b) => text(b).includes('Next'))!.click();
+    await settle();
+    expect(rows()).toEqual(['Dry 26', 'Dry 27', 'Dry 28', 'Dry 29', 'Dry 30']);
+
+    el.querySelector<HTMLButtonElement>('.toolbar .back')!.click();
+    await settle();
+    expect(rows()).toEqual([]);
+    expect(el.querySelectorAll('.dir-card').length).toBe(3);
+  });
+
+  it('searches every category from the top, once the typing stops, and clearing it goes back', async () => {
+    const { page, server, settle, rows } = await render();
+    page['search'].set('barista');
+    await vi.waitFor(async () => {
+      await settle();
+      expect(rows()).toEqual(['Barista 31', 'Barista 32']);
+    });
+    expect(server.materialPage).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'barista', categoryId: null }));
+    page['search'].set('');
+    await settle();
+    expect(rows()).toEqual([]);
+  });
+});
+
