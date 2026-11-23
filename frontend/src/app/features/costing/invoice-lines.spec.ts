@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { of } from 'rxjs';
@@ -19,6 +19,18 @@ const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
 class Host {
   readonly catalog = inject(PurchaseCatalog);
   readonly editor = new InvoiceLines(this.catalog);
+}
+
+// The lines with the total reported for them (an invoice handed in at the end of the day).
+@Component({
+  imports: [InvoiceLinesTable],
+  providers: [PurchaseCatalog],
+  template: `<app-invoice-lines [editor]="editor" [reported]="reported()" label="Invoice 1, " />`,
+})
+class ReportedHost {
+  readonly catalog = inject(PurchaseCatalog);
+  readonly editor = new InvoiceLines(this.catalog);
+  readonly reported = signal<number | null>(460);
 }
 
 // A receipt with discounts (الخصم): each line's own beside its total, and the invoice's own in the
@@ -60,16 +72,16 @@ describe('an invoice’s discounts', () => {
     // 84.49 for 5 kg: 16.90 a kg, not the 20 written on the paper.
     expect(editor.unitPrice(t)).toBeCloseTo(16.898, 3);
 
-    expect(text(el.querySelector('thead')!)).toContain('Line totalإجمالي السطرDiscountالخصمAP$ per purchase unit');
+    expect(text(el.querySelector('thead')!)).toContain('Line totalإجمالي السطرDiscountالخصمAPSسعر الوحدةAvgالمتوسط');
     expect(text(el.querySelector('tbody tr')!)).toContain('Net · الصافي L.E 84.49');
-    // Subtotal − total discount = net payable, each under its column.
-    const cells = (row: Element) => [...row.querySelectorAll('td')].map(text).filter(Boolean).join(' | ');
-    expect([...el.querySelectorAll('tfoot tr')].map(cells)).toEqual([
-      'add Add line | Subtotal · الإجمالي قبل الخصم | L.E 500.00 | L.E 10.00',
-      'Invoice discount · خصم الفاتورة | L.E | Shared among the lines by their totals · يُوزَّع على البنود',
-      'Total discount · إجمالي الخصم | − L.E 40.00',
-      'Net payable · الصافي المستحق | L.E 460.00',
-    ]);
+    // Subtotal − total discount = net payable, in the totals pinned under the lines.
+    const foot = el.querySelector('.foot')!;
+    expect(text(foot.querySelector('.subtotal')!)).toBe('Subtotal · الإجمالي L.E 500.00 − L.E 10.00 on lines');
+    expect(text(foot.querySelector('.invoice-discount dt')!)).toBe('Invoice discount · خصم الفاتورة');
+    expect(foot.querySelector('.invoice-discount')!.getAttribute('title')).toBe('Shared among the lines by their totals · يُوزَّع على البنود');
+    expect(text(foot.querySelector('.total-discount')!)).toBe('Total discount · إجمالي الخصم− L.E 40.00');
+    expect(text(foot.querySelector('.net-payable')!)).toBe('Net payable · الصافي المستحقL.E 460.00');
+    expect(text(foot.querySelector('.count')!)).toBe('2 items · 2 بند');
 
     expect(editor.toSave().map((l) => [l.cost, l.discount])).toEqual([
       [100, 10],
@@ -84,8 +96,8 @@ describe('an invoice’s discounts', () => {
     fixture.detectChanges();
 
     expect([editor.total(), editor.unitPrice(editor.lines()[0])]).toEqual([100, 20]);
-    expect(el.querySelector('tfoot .total-discount')).toBeNull();
-    expect(text(el.querySelector('tfoot .net-payable')!)).toBe('Net payable · الصافي المستحق L.E 100.00');
+    expect(el.querySelector('.foot .total-discount')).toBeNull();
+    expect(text(el.querySelector('.foot .net-payable')!)).toBe('Net payable · الصافي المستحقL.E 100.00');
   });
 
   it('is never more than what it comes off, and is said by its field', async () => {
@@ -203,14 +215,16 @@ describe('an invoice line’s price against the average', () => {
     fixture.detectChanges();
 
     expect(editor.lines().map((l) => editor.priceDeviation(l))).toEqual([50, null, -50, null]);
+    // A small pill, never a taller row: the whole warning in its title and its accessible name.
     const alerts = [...el.querySelectorAll('tbody tr')].map((r) => r.querySelector('.price-alert'));
-    expect(alerts.map((a) => (a ? [text(a.querySelector('[lang="ar"]')!), text(a.querySelector('.en')!)] : null))).toEqual([
-      ['تنبيه: السعر يختلف بـ +50% عن المتوسط الحالي - تأكد من الوحدة!', '+50% from the average now: check the unit.'],
+    expect(alerts.map((a) => (a ? [text(a), a.getAttribute('title')] : null))).toEqual([
+      ['warning+50% from avg', 'تنبيه: السعر يختلف بـ +50% عن المتوسط الحالي - تأكد من الوحدة! · +50% from the average now: check the unit.'],
       null,
-      ['تنبيه: السعر يختلف بـ -50% عن المتوسط الحالي - تأكد من الوحدة!', '-50% from the average now: check the unit.'],
+      ['warning-50% from avg', 'تنبيه: السعر يختلف بـ -50% عن المتوسط الحالي - تأكد من الوحدة! · -50% from the average now: check the unit.'],
       null,
     ]);
     expect(alerts[0]!.getAttribute('role')).toBe('status');
+    expect(alerts[0]!.getAttribute('aria-label')).toContain('+50% from the average now');
     // Never in the way: every line goes as entered.
     expect(editor.toSave().map((l) => l.cost)).toEqual([150, 110, 50, 400]);
   });
@@ -226,6 +240,69 @@ describe('an invoice line’s price against the average', () => {
     editor.lines.set([line(pricedTomatoes, 5000, 125)]);
     expect(editor.priceDeviation(editor.lines()[0])).toBe(-99.9);
     expect(el.querySelector('.price-alert')).toBeNull();
+  });
+});
+
+// The lines as the workspace's right pane: their header and totals outside the lines' own
+// scrolling, a line added at the bottom with its item ready to type, and what is paid matched (or
+// not) against the total reported for it, live.
+describe('an invoice’s lines as the workspace pane', () => {
+  async function render() {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: CostingApi, useValue: { materials: () => of([tomatoes, oil]), suppliers: () => of([]), expenseItems: () => of([]) } },
+        { provide: MatDialog, useValue: { open: vi.fn() } },
+        { provide: NotifyService, useValue: { info: vi.fn(), error: vi.fn() } },
+      ],
+    });
+    const fixture = TestBed.createComponent(ReportedHost);
+    await fixture.componentInstance.catalog.load();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return { fixture, el: fixture.nativeElement as HTMLElement, host: fixture.componentInstance };
+  }
+
+  const priced = (material: MaterialCost, cost: number): InvoiceLine =>
+    ({ entry: material, itemType: 'Inventory', rawMaterialId: material.id, expenseItemId: null, quantity: 1, unitSize: null, unitLabel: '', cost, discount: 0 });
+
+  it('scrolls only the lines: the header pinned in their scroller, the totals and Add line outside it, however many lines', async () => {
+    const { fixture, el, host } = await render();
+    document.body.appendChild(el);
+    const rows = el.querySelector('.rows')!;
+    const addLine = el.querySelector<HTMLButtonElement>('.foot .add-line')!;
+    for (let i = 0; i < 6; i++) {
+      addLine.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+    // Seven lines, all in the one scrolling region; the header in it, pinned; the totals not in it.
+    expect(rows.querySelectorAll('tbody tr').length).toBe(7);
+    expect(rows.querySelector('thead')).not.toBeNull();
+    expect(rows.contains(el.querySelector('.foot'))).toBe(false);
+    expect(el.querySelectorAll('.foot').length).toBe(1);
+    expect(text(el.querySelector('.count')!)).toBe('7 items · 7 بند');
+    // The line just added, its item ready to type.
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Invoice 1, Item, line 7'));
+    expect(host.editor.lines()).toHaveLength(7);
+    el.remove();
+  });
+
+  it('says matched, or the difference, against the total reported, as the lines change', async () => {
+    const { fixture, el, host } = await render();
+    host.editor.lines.set([priced(tomatoes, 300), priced(oil, 160)]);
+    host.editor.touch();
+    fixture.detectChanges();
+    expect(text(el.querySelector('.net-payable')!)).toBe('Net payable · الصافي المستحقL.E 460.00check_circle Matched · مطابق');
+
+    host.editor.lines.set([priced(tomatoes, 300), priced(oil, 100)]);
+    host.editor.touch();
+    fixture.detectChanges();
+    expect(text(el.querySelector('.net-payable .vs.off')!)).toBe('Diff · فرق: L.E 60.00 under · أقل');
+
+    // Nothing reported: no comparison.
+    host.reported.set(null);
+    fixture.detectChanges();
+    expect(el.querySelector('.net-payable .vs')).toBeNull();
   });
 });
 

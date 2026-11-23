@@ -33,7 +33,8 @@ import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { AdvanceEntry, AdvanceFields, advanceProblems, newAdvance } from './advance-fields';
 import { Approvals } from './approvals';
-import { PhotoSource, PhotoViewer } from './end-of-day-photo';
+import { PhotoSource } from './end-of-day-photo';
+import { InvoiceWorkspace } from './invoice-workspace';
 import { BusinessDay } from './financials';
 import { FormChecks, FormProblem } from './form-checks';
 import { InvoiceLine, InvoiceLines, InvoiceLinesTable, InvoiceSupplier, PurchaseCatalog } from './invoice-lines';
@@ -122,6 +123,7 @@ const storageKey = 'otantik-till.purchase-batch';
     DatePipe,
     FormsModule,
     InvoiceLinesTable,
+    InvoiceWorkspace,
     MatAutocompleteModule,
     MatButtonModule,
     MatButtonToggleModule,
@@ -131,7 +133,6 @@ const storageKey = 'otantik-till.purchase-batch';
     MatProgressBarModule,
     MatSelectModule,
     MoneyPipe,
-    PhotoViewer,
     RouterLink,
     SupplierPaymentFields,
     AdvanceFields,
@@ -379,23 +380,28 @@ const storageKey = 'otantik-till.purchase-batch';
             </div>
             <div class="paper">
               <input #file type="file" [accept]="paperAccept" hidden (change)="choosePaper(block, file)" [attr.aria-label]="'Invoice ' + (i + 1) + ', paper'" />
-              @if (block.handedIn; as h) {
-                <button mat-button (click)="block.photoShown = !block.photoShown; changed()" [attr.aria-label]="'Invoice ' + (i + 1) + ', ' + (block.photoShown ? 'hide' : 'show') + ' the photo'">
+              @if (photoOf(block)) {
+                <button mat-button class="photo-toggle" (click)="block.photoShown = !block.photoShown; changed()"
+                  [attr.aria-label]="'Invoice ' + (i + 1) + ', ' + (block.photoShown ? 'hide' : 'show') + ' the photo'" [attr.aria-pressed]="block.photoShown">
                   <mat-icon>{{ block.photoShown ? 'hide_image' : 'image' }}</mat-icon> {{ block.photoShown ? 'Hide photo' : 'Show photo' }}
                 </button>
-              } @else if (block.paper; as p) {
-                <span class="paper-name" [title]="p.name"><mat-icon>{{ icon(p.name) }}</mat-icon> {{ p.name }}</span>
-                <button mat-icon-button (click)="file.click()" [disabled]="saving()" title="Replace · استبدال"
-                  [attr.aria-label]="'Invoice ' + (i + 1) + ', replace the paper'">
-                  <mat-icon>swap_horiz</mat-icon>
-                </button>
-                <button mat-icon-button (click)="dropPaper(block)" [disabled]="saving()" [attr.aria-label]="'Invoice ' + (i + 1) + ', take the paper off'">
-                  <mat-icon>close</mat-icon>
-                </button>
-              } @else {
-                <button mat-stroked-button (click)="file.click()" [disabled]="saving()">
-                  <mat-icon>add_a_photo</mat-icon> Attach the paper <span class="inline-ar">إرفاق الفاتورة</span>
-                </button>
+              }
+              <!-- Handed in: its photo is its paper already. -->
+              @if (!block.handedIn) {
+                @if (block.paper; as p) {
+                  <span class="paper-name" [title]="p.name"><mat-icon>{{ icon(p.name) }}</mat-icon> {{ p.name }}</span>
+                  <button mat-icon-button (click)="file.click()" [disabled]="saving()" title="Replace · استبدال"
+                    [attr.aria-label]="'Invoice ' + (i + 1) + ', replace the paper'">
+                    <mat-icon>swap_horiz</mat-icon>
+                  </button>
+                  <button mat-icon-button (click)="dropPaper(block)" [disabled]="saving()" [attr.aria-label]="'Invoice ' + (i + 1) + ', take the paper off'">
+                    <mat-icon>close</mat-icon>
+                  </button>
+                } @else {
+                  <button mat-stroked-button (click)="file.click()" [disabled]="saving()">
+                    <mat-icon>add_a_photo</mat-icon> Attach the paper <span class="inline-ar">إرفاق الفاتورة</span>
+                  </button>
+                }
               }
             </div>
             <span class="spacer"></span>
@@ -417,19 +423,13 @@ const storageKey = 'otantik-till.purchase-batch';
               <mat-icon>delete</mat-icon>
             </button>
           </div>
-          @if (block.handedIn; as h) {
-            @if (h.note) {
-              <p class="handed-note muted"><mat-icon>sticky_note_2</mat-icon> {{ h.note }}</p>
-            }
-            <div class="transcribe">
-              @if (block.photoShown) {
-                <app-photo-viewer [source]="h.source" [fileName]="h.fileName" />
-              }
-              <app-invoice-lines [editor]="block.editor" [label]="'Invoice ' + (i + 1) + ', '" [checks]="checks" />
-            </div>
-          } @else {
-            <app-invoice-lines [editor]="block.editor" [label]="'Invoice ' + (i + 1) + ', '" [checks]="checks" />
+          @if (block.handedIn?.note; as note) {
+            <p class="handed-note muted"><mat-icon>sticky_note_2</mat-icon> {{ note }}</p>
           }
+          <!-- The paper on the left, the lines on the right, in one fixed height: typed from without scrolling. -->
+          <app-invoice-workspace [photo]="photoOf(block)" [fileName]="block.handedIn?.fileName ?? block.paper?.name ?? ''" [photoShown]="block.photoShown">
+            <app-invoice-lines [editor]="block.editor" [label]="'Invoice ' + (i + 1) + ', '" [checks]="checks" [reported]="block.handedIn?.reportedTotal ?? null" />
+          </app-invoice-workspace>
           @if (orderOf(block); as o) {
             <app-three-way-match [order]="o" [editor]="block.editor" [canApprove]="approvals.canApprove()" [label]="'Invoice ' + (i + 1) + ', '"
               [closes]="block.closes" (closesChange)="block.closes = $event; changed()" />
@@ -507,27 +507,32 @@ const storageKey = 'otantik-till.purchase-batch';
       border: 1px solid var(--mat-sys-outline-variant);
       border-radius: 12px;
     }
+    /* The card's header, low: its fields compact, one or two rows. */
     .block-head {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px 12px;
-      margin-bottom: 8px;
+      gap: 6px 10px;
+      margin-bottom: 10px;
+      --mat-form-field-container-height: 40px;
+      --mat-form-field-container-vertical-padding: 8px;
+      --mat-form-field-filled-with-label-container-padding-top: 8px;
+      --mat-form-field-filled-with-label-container-padding-bottom: 8px;
 
       h3 {
         margin: 0;
         font: var(--mat-sys-title-small);
       }
     }
-    /* Sized, so the supplier, number, paper and total share one line. */
+    /* Sized, so the supplier, number, order, payment, photo and total share a line or two. */
     .supplier {
-      width: 250px;
+      width: 230px;
     }
     .number {
-      width: 190px;
+      width: 150px;
     }
     .po {
-      width: 220px;
+      width: 180px;
     }
     .payment-block {
       border-style: dashed;
@@ -644,15 +649,8 @@ const storageKey = 'otantik-till.purchase-batch';
         }
       }
     }
-    /* The photo right above its lines, as wide as the block: the lines need some 980px, which leaves a photo beside them too
-       narrow to read without zooming. Hidden, the lines have the block to themselves. */
-    .transcribe {
-      display: grid;
-      gap: 12px;
-
-      app-photo-viewer {
-        --viewer-height: max(360px, 44vh);
-      }
+    .photo-toggle {
+      white-space: nowrap;
     }
     .posted {
       margin-bottom: 16px;
@@ -1112,6 +1110,11 @@ export class PurchaseBatchPage {
       fillFromOrder(block.editor, order, this.catalog.materials());
     }
     return block;
+  }
+
+  // The photo the block is typed from: the one handed in, else the paper attached here (a photo or a PDF).
+  protected photoOf(block: BatchBlock): PhotoSource | null {
+    return block.handedIn?.source ?? block.paper ?? null;
   }
 
   private photoSource(date: string, invoiceId: string): PhotoSource {

@@ -1,4 +1,4 @@
-import { Component, Injectable, computed, inject, input, signal } from '@angular/core';
+import { Component, ElementRef, Injectable, Injector, afterNextRender, computed, inject, input, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatButtonModule } from '@angular/material/button';
@@ -626,32 +626,37 @@ export class InvoiceSupplier {
 // Material's own: a field in error once touched and invalid.
 const defaultMatcher = new ErrorStateMatcher();
 
-// An invoice's lines as a table: each line's item, found by typing or added there, its quantity
-// in the unit billed, its total and discount, what it comes to per purchase unit after every
-// discount beside the average now; a line added or taken off; and the subtotal, the invoice's
-// discount, and what is paid after them, split into stock and expenses when it has both.
+// An invoice's lines, as the workspace's right pane (app-invoice-workspace): three zones in one
+// fixed height. Pinned at the top, the columns' names; in the middle, the lines (each line's item,
+// found by typing or added there, its quantity in the unit billed and what goes to stock, its total
+// and discount, what it comes to per purchase unit after every discount beside the average now),
+// and only they scroll, some four in view; pinned at the bottom, Add line with how many there are,
+// and the subtotal, the invoice's discount and what is paid after them (split into stock and
+// expenses when it has both), matched or not against the total reported for it (reported). A line
+// added scrolls into view with its item ready to type. The lists that open from a field float over
+// the page (an overlay), never cut by the lines' scrolling.
 @Component({
   selector: 'app-invoice-lines',
   imports: [FormsModule, GridKeys, MatAutocompleteModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatSelectModule, MoneyPipe, PickRow],
   template: `
     @let e = editor();
-    <div class="table-wrap">
-      <table class="grid" appGridKeys (appGridKeysAppend)="e.add()">
+    <div #rows class="rows">
+      <table class="grid lines-table" appGridKeys (appGridKeysAppend)="addLine()">
         <thead>
           <tr>
-            <th>Item<span class="ar">الصنف</span></th>
-            <th class="num">Quantity<span class="ar">الكمية</span></th>
+            <th class="item-col">Item<span class="ar">الصنف</span></th>
+            <th class="num">Qty &amp; unit<span class="ar">الكمية والوحدة</span></th>
             <th class="num">Line total<span class="ar">إجمالي السطر</span></th>
             <th class="num">Discount<span class="ar">الخصم</span></th>
-            <th class="num">AP$ per purchase unit<span class="ar">سعر وحدة الشراء</span></th>
-            <th class="num">Average now<span class="ar">المتوسط الحالي</span></th>
-            <th></th>
+            <th class="num aps-col" title="AP$: what a purchase unit comes to after every discount · سعر وحدة الشراء">APS<span class="ar">سعر الوحدة</span></th>
+            <th class="num" title="The average cost per purchase unit now · المتوسط الحالي">Avg<span class="ar">المتوسط</span></th>
+            <th class="del-col"><span class="visually-hidden">Remove</span></th>
           </tr>
         </thead>
         <tbody>
           @for (line of e.lines(); track $index; let i = $index) {
             <tr>
-              <td>
+              <td class="item-col">
                 <mat-form-field subscriptSizing="dynamic" class="material">
                   <input matInput [matAutocomplete]="auto" [(ngModel)]="line.entry" (ngModelChange)="e.entered(line, $event)"
                     placeholder="Type to find…" [attr.aria-label]="label() + 'Item, line ' + (i + 1)"
@@ -695,7 +700,7 @@ const defaultMatcher = new ErrorStateMatcher();
               </td>
               <td class="num">
                 <div class="quantity">
-                  <mat-form-field subscriptSizing="dynamic" class="small">
+                  <mat-form-field subscriptSizing="dynamic" class="qty">
                     <input matInput type="number" min="0" step="any" [(ngModel)]="line.quantity" (ngModelChange)="e.touch()"
                       [attr.aria-label]="label() + 'Quantity, line ' + (i + 1)" [errorStateMatcher]="marked(label() + 'Quantity, line ' + (i + 1))" />
                     <mat-error>{{ said(label() + 'Quantity, line ' + (i + 1)) }}</mat-error>
@@ -715,57 +720,50 @@ const defaultMatcher = new ErrorStateMatcher();
                   }
                 </div>
                 @if (e.stockAdded(line); as added) {
-                  <small class="muted">+ {{ added }} to stock</small>
+                  <small class="sub muted">+{{ added }} to stock</small>
                 } @else if (e.expense(line)) {
-                  <small class="muted">Not stock</small>
+                  <small class="sub muted">Not stock</small>
                 }
               </td>
               <td class="num">
-                <mat-form-field subscriptSizing="dynamic" class="small">
-                  <span matTextPrefix>{{ company.currency() }}&nbsp;</span>
+                <mat-form-field subscriptSizing="dynamic" class="money">
                   <input matInput type="number" min="0" step="any" [(ngModel)]="line.cost" (ngModelChange)="e.touch()"
                     [attr.aria-label]="label() + 'Line total, line ' + (i + 1)" [required]="!!e.expense(line)"
                     [errorStateMatcher]="marked(label() + 'Line total, line ' + (i + 1))" />
                   <mat-error>{{ said(label() + 'Line total, line ' + (i + 1)) }}</mat-error>
                 </mat-form-field>
                 @if (e.expense(line) && line.cost === null && !checks()?.shown()) {
-                  <small class="warn-text">Its amount</small>
+                  <small class="sub warn-text">Its amount</small>
                 }
               </td>
               <td class="num">
-                <mat-form-field subscriptSizing="dynamic" class="discount">
-                  <span matTextPrefix>{{ company.currency() }}&nbsp;</span>
+                <mat-form-field subscriptSizing="dynamic" class="money">
                   <input matInput type="number" min="0" step="any" [(ngModel)]="line.discount" (ngModelChange)="e.touch()"
                     [attr.aria-label]="label() + 'Discount, line ' + (i + 1)" [errorStateMatcher]="marked(label() + 'Discount, line ' + (i + 1))" />
                   <mat-error>{{ said(label() + 'Discount, line ' + (i + 1)) }}</mat-error>
                 </mat-form-field>
-                @if (e.share(line) > 0) {
-                  <small class="muted share" title="Its share of the invoice discount · نصيبه من خصم الفاتورة">+ {{ e.share(line) | money }} shared</small>
-                }
                 @if (e.share(line) > 0 || (line.discount ?? 0) > 0) {
-                  <small class="net">Net · الصافي {{ e.netCost(line) | money }}</small>
+                  <small class="sub net" [title]="e.share(line) > 0 ? '+ ' + (e.share(line) | money) + ' of the invoice discount · نصيبه من خصم الفاتورة' : ''">
+                    Net · الصافي {{ e.netCost(line) | money }}
+                  </small>
                 }
               </td>
               <td class="num">
-                {{ e.unitPrice(line) === null ? '' : (e.unitPrice(line) | money) }}
+                <span class="aps">{{ e.unitPrice(line) === null ? '' : (e.unitPrice(line) | money) }}</span>
                 @if (e.priceDeviation(line); as off) {
-                  <div class="price-alert" role="status">
-                    <mat-icon aria-hidden="true">warning</mat-icon>
-                    <span>
-                      <span lang="ar" dir="rtl">تنبيه: السعر يختلف بـ {{ off > 0 ? '+' : '' }}{{ off }}% عن المتوسط الحالي - تأكد من الوحدة!</span>
-                      <span class="en">{{ off > 0 ? '+' : '' }}{{ off }}% from the average now: check the unit.</span>
-                    </span>
-                  </div>
+                  <span class="price-alert" role="status" [title]="deviationText(off)" [attr.aria-label]="deviationText(off)">
+                    <mat-icon aria-hidden="true">warning</mat-icon>{{ off > 0 ? '+' : '' }}{{ off }}% from avg
+                  </span>
                 }
               </td>
               <td class="num muted">
                 @if (e.expense(line); as x) {
-                  <span class="category">{{ x.category }}</span>
+                  <span class="category" [title]="x.category">{{ x.category }}</span>
                 } @else {
                   {{ e.material(line)?.costPerPurchaseUnit == null ? '' : (e.material(line)!.costPerPurchaseUnit | money) }}
                 }
               </td>
-              <td>
+              <td class="del-col">
                 <button mat-icon-button (click)="e.remove(i)" [disabled]="e.lines().length === 1" [attr.aria-label]="label() + 'Remove line'">
                   <mat-icon>delete</mat-icon>
                 </button>
@@ -773,166 +771,346 @@ const defaultMatcher = new ErrorStateMatcher();
             </tr>
           }
         </tbody>
-        <tfoot>
-          <tr class="subtotal">
-            <td>
-              <button mat-button (click)="e.add()"><mat-icon>add</mat-icon> Add line</button>
-            </td>
-            <td class="num">Subtotal · الإجمالي قبل الخصم</td>
-            <td class="num">{{ e.subtotal() | money }}</td>
-            <td class="num muted">{{ e.lineDiscounts() > 0 ? (e.lineDiscounts() | money) : '' }}</td>
-            <td colspan="3"></td>
-          </tr>
-          <tr class="invoice-discount">
-            <td></td>
-            <td class="num">Invoice discount · خصم الفاتورة</td>
-            <td></td>
-            <td class="num">
-              <mat-form-field subscriptSizing="dynamic" class="discount">
-                <span matTextPrefix>{{ company.currency() }}&nbsp;</span>
-                <input matInput type="number" min="0" step="any" [ngModel]="e.discount()" (ngModelChange)="e.discount.set($event); e.touch()"
-                  [attr.aria-label]="label() + 'Invoice discount'" [errorStateMatcher]="marked(label() + 'Invoice discount')" />
-                <mat-error>{{ said(label() + 'Invoice discount') }}</mat-error>
-              </mat-form-field>
-            </td>
-            <td colspan="3" class="muted hint">Shared among the lines by their totals · يُوزَّع على البنود</td>
-          </tr>
-          @if (e.totalDiscount() > 0) {
-            <tr class="total-discount">
-              <td></td>
-              <td class="num">Total discount · إجمالي الخصم</td>
-              <td class="num">− {{ e.totalDiscount() | money }}</td>
-              <td colspan="4"></td>
-            </tr>
-          }
-          <tr class="net-payable">
-            <td></td>
-            <td class="num">
-              @if (e.totals().expenses > 0) {
-                <span class="split">Stock · مخزون</span>
-                <span class="split">Expenses · مصروفات</span>
-              }
-              Net payable · الصافي المستحق
-            </td>
-            <td class="num">
-              @if (e.totals().expenses > 0) {
-                <span class="split">{{ e.totals().stock | money }}</span>
-                <span class="split">{{ e.totals().expenses | money }}</span>
-              }
-              {{ e.total() | money }}
-            </td>
-            <td colspan="4"></td>
-          </tr>
-        </tfoot>
       </table>
+    </div>
+
+    <div class="foot">
+      <div class="foot-add">
+        <button mat-stroked-button type="button" class="add-line" (click)="addLine()" [attr.aria-label]="label() + 'Add line'">
+          <mat-icon>add</mat-icon> Add line · سطر
+        </button>
+        <span class="count" aria-live="polite">{{ e.lines().length }} {{ e.lines().length === 1 ? 'item' : 'items' }} · {{ e.lines().length }} بند</span>
+      </div>
+      <dl class="figures">
+        <div class="subtotal">
+          <dt>Subtotal · الإجمالي</dt>
+          <dd>
+            {{ e.subtotal() | money }}
+            @if (e.lineDiscounts() > 0) {
+              <small class="muted">− {{ e.lineDiscounts() | money }} on lines</small>
+            }
+          </dd>
+        </div>
+        <div class="invoice-discount" title="Shared among the lines by their totals · يُوزَّع على البنود">
+          <dt>Invoice discount · خصم الفاتورة</dt>
+          <dd>
+            <mat-form-field subscriptSizing="dynamic" class="money">
+              <input matInput type="number" min="0" step="any" [ngModel]="e.discount()" (ngModelChange)="e.discount.set($event); e.touch()"
+                [attr.aria-label]="label() + 'Invoice discount'" [errorStateMatcher]="marked(label() + 'Invoice discount')" />
+              <mat-error>{{ said(label() + 'Invoice discount') }}</mat-error>
+            </mat-form-field>
+          </dd>
+        </div>
+        @if (e.totalDiscount() > 0) {
+          <div class="total-discount">
+            <dt>Total discount · إجمالي الخصم</dt>
+            <dd>− {{ e.totalDiscount() | money }}</dd>
+          </div>
+        }
+        <div class="net-payable">
+          <dt>Net payable · الصافي المستحق</dt>
+          <dd>
+            <strong>{{ e.total() | money }}</strong>
+            @if (e.totals().expenses > 0) {
+              <small class="split muted">Stock · مخزون {{ e.totals().stock | money }} · Expenses · مصروفات {{ e.totals().expenses | money }}</small>
+            }
+            @if (difference(); as d) {
+              @if (d.matched) {
+                <span class="vs matched"><mat-icon aria-hidden="true">check_circle</mat-icon> Matched · مطابق</span>
+              } @else {
+                <span class="vs off">Diff · فرق: {{ (d.amount < 0 ? -d.amount : d.amount) | money }} {{ d.amount < 0 ? 'under · أقل' : 'over · زيادة' }}</span>
+              }
+            }
+          </dd>
+        </div>
+      </dl>
     </div>
   `,
   styleUrl: './costing.scss',
   styles: `
-    .material {
-      min-width: 216px;
-      width: 100%;
-    }
-    .price-alert {
+    /* Three zones in the height it is given: the lines alone scroll, the header and totals stay. */
+    :host {
       display: flex;
-      align-items: flex-start;
-      gap: 4px;
-      margin-top: 4px;
-      padding: 4px 8px;
-      max-width: 220px;
-      margin-inline-start: auto;
+      flex: 1 1 auto;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      height: 100%;
+      overflow: hidden;
+      border: 1px solid #e5e7eb;
+      border-radius: 12px;
+      background: #ffffff;
+      /* Compact fields, so some four lines fit in view. */
+      --mat-form-field-container-height: 40px;
+      --mat-form-field-container-vertical-padding: 8px;
+      --mat-form-field-filled-with-label-container-padding-top: 8px;
+      --mat-form-field-filled-with-label-container-padding-bottom: 8px;
+    }
+    .rows {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: auto;
+      overscroll-behavior: contain;
+      scroll-behavior: smooth;
+      scrollbar-width: thin;
+      scrollbar-color: #cbd5e1 transparent;
+    }
+    .rows::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    .rows::-webkit-scrollbar-thumb {
       border-radius: 8px;
-      background: color-mix(in srgb, var(--app-warn) 16%, transparent);
+      background: #cbd5e1;
+    }
+    /* Seven columns in the pane's width: the item takes what the others leave. */
+    .lines-table {
+      width: 100%;
+      min-width: 600px;
+      border-collapse: separate;
+      border-spacing: 0;
+    }
+    .lines-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: #f8fafc;
+      box-shadow: inset 0 -1px 0 #e5e7eb;
+    }
+    .grid th,
+    .grid td {
+      padding: 6px 4px;
+      vertical-align: top;
+    }
+    .grid th {
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .item-col {
+      width: 100%;
+      min-width: 130px;
+    }
+    .del-col {
+      width: 36px;
+      padding-inline: 0;
+    }
+    .material {
+      width: 100%;
+      min-width: 120px;
+    }
+    .quantity {
+      display: flex;
+      gap: 4px;
+      justify-content: flex-end;
+    }
+    .qty {
+      width: 58px;
+    }
+    .unit {
+      width: 70px;
+    }
+    .money {
+      width: 74px;
+    }
+    .aps-col {
+      min-width: 84px;
+    }
+    /* Material's fields are 180px inside and 16px padded by default: here they take the width
+       their column gives them. */
+    :host ::ng-deep .mat-mdc-form-field-infix {
+      width: auto;
+      min-width: 0;
+    }
+    :host ::ng-deep .mat-mdc-text-field-wrapper {
+      padding-inline: 8px;
+    }
+    :host ::ng-deep .mat-mdc-select-arrow-wrapper {
+      margin-inline-start: 2px;
+    }
+    .sub {
+      display: block;
+      margin-top: 2px;
+      font-size: 11px;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .net {
+      color: var(--app-slate-700, #334155);
+      font-weight: 600;
+    }
+    /* The two figures level with the fields' text. */
+    .aps {
+      display: block;
+      padding-top: 10px;
+      line-height: 20px;
+      font-variant-numeric: tabular-nums;
+    }
+    .lines-table td.muted {
+      padding-top: 16px;
+      line-height: 20px;
+    }
+    /* A price far from the average: a small pill, its whole warning in its title. */
+    .price-alert {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      margin-top: 4px;
+      padding: 1px 5px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--app-warn) 16%, #ffffff);
       color: var(--app-warn);
-      font: var(--mat-sys-label-small);
-      text-align: start;
-      white-space: normal;
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      cursor: help;
 
       mat-icon {
-        flex: none;
-        width: 16px;
-        height: 16px;
-        font-size: 16px;
-      }
-      span {
-        display: block;
-      }
-      .en {
-        opacity: 0.85;
+        width: 14px;
+        height: 14px;
+        font-size: 14px;
       }
     }
     .add-new {
       color: var(--mat-sys-primary);
       font-weight: 500;
     }
-    /* Seven columns of fields side by side: kept tight, so a laptop's screen holds them all. */
-    .grid th,
-    .grid td {
-      padding-inline: 8px;
-    }
-    .small {
-      width: 112px;
-    }
-    .discount {
-      width: 112px;
-    }
-    .quantity {
-      display: flex;
-      gap: 6px;
-      justify-content: flex-end;
-    }
-    .unit {
-      width: 96px;
-    }
     .warn-text {
       color: var(--mat-sys-error);
     }
     .badge.expense {
-      margin: 4px 0 0;
+      margin: 2px 0 0;
       display: inline-block;
-      background: color-mix(in srgb, var(--app-warn) 16%, transparent);
+      background: color-mix(in srgb, var(--app-warn) 16%, #ffffff);
       color: var(--app-warn);
     }
     .category {
+      display: inline-block;
+      max-width: 96px;
+      overflow: hidden;
+      text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .split {
-      display: block;
-      font-weight: 400;
-      color: var(--mat-sys-on-surface-variant);
+    .visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
     }
-    .share {
-      display: block;
-      max-width: 112px;
-      margin-inline-start: auto;
-      white-space: normal;
+    /* The totals, pinned at the bottom whatever the number of lines. */
+    .foot {
+      display: flex;
+      flex: none;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 12px;
+      padding: 6px 10px;
+      border-top: 1px solid #e5e7eb;
+      background: #f8fafc;
     }
-    .net {
-      display: block;
-      color: var(--app-slate-700, #334155);
+    .foot-add {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .add-line {
+      --mat-button-outlined-container-height: 34px;
+      color: var(--mat-sys-primary);
+      border-color: color-mix(in srgb, var(--mat-sys-primary) 45%, #e5e7eb);
+    }
+    .count {
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--app-indigo-50, #eef2ff);
+      color: var(--app-indigo-700, #4338ca);
+      font-size: 12px;
       font-weight: 600;
       white-space: nowrap;
     }
-    tfoot tr:not(.net-payable) td {
-      font-weight: 400;
-      border-bottom: none;
+    .figures {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: flex-end;
+      gap: 4px 14px;
+      margin: 0;
+      margin-inline-start: auto;
+
+      > div {
+        display: grid;
+        justify-items: end;
+        gap: 2px;
+      }
+      dt {
+        color: var(--mat-sys-on-surface-variant);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      dd {
+        display: grid;
+        justify-items: end;
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+      }
+      small {
+        font-size: 11px;
+        white-space: nowrap;
+      }
     }
-    tfoot .hint {
-      font-size: 12px;
-      text-align: start;
-    }
-    tfoot .net-payable td {
+    .net-payable strong {
+      font: var(--mat-sys-title-medium);
       font-weight: 700;
+    }
+    .vs {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 1px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+
+      mat-icon {
+        width: 14px;
+        height: 14px;
+        font-size: 14px;
+      }
+      &.matched {
+        background: var(--tag-ok-bg, #e6f4ea);
+        color: var(--tag-ok-fg, #1e6b34);
+      }
+      &.off {
+        background: color-mix(in srgb, var(--app-warn) 16%, #ffffff);
+        color: var(--app-warn);
+      }
     }
   `,
 })
 export class InvoiceLinesTable {
   protected readonly company = inject(Company);
+  private readonly injector = inject(Injector);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly editor = input.required<InvoiceLines>();
   // Before each field's accessible name, to tell one invoice's from another's: "Invoice 2, ".
   readonly label = input('');
   // The screen's checks, which mark a field once a send is refused for what it is missing.
   readonly checks = input<FormChecks | null>(null);
+  // The total reported for the invoice (handed in at the end of the day): what is paid matched or not.
+  readonly reported = input<number | null>(null);
+
+  private readonly rows = viewChild<ElementRef<HTMLElement>>('rows');
+
+  // What is paid against what was reported: matched to the piastre, or by how much it is off.
+  protected readonly difference = computed(() => {
+    const reported = this.reported();
+    if (reported === null || reported === undefined) {
+      return null;
+    }
+    const amount = Math.round((this.editor().total() - reported) * 100) / 100;
+    return { matched: amount === 0, amount };
+  });
 
   protected marked(field: string): ErrorStateMatcher {
     return this.checks()?.field(field) ?? defaultMatcher;
@@ -940,5 +1118,30 @@ export class InvoiceLinesTable {
 
   protected said(field: string): string {
     return this.checks()?.message(field) ?? '';
+  }
+
+  protected deviationText(off: number): string {
+    const signed = `${off > 0 ? '+' : ''}${off}%`;
+    return `تنبيه: السعر يختلف بـ ${signed} عن المتوسط الحالي - تأكد من الوحدة! · ${signed} from the average now: check the unit.`;
+  }
+
+  // A line added at the bottom, scrolled into view, its item ready to type.
+  protected addLine(): void {
+    const editor = this.editor();
+    editor.add();
+    const field = `${this.label()}Item, line ${editor.lines().length}`;
+    afterNextRender(
+      () => {
+        const rows = this.rows()?.nativeElement;
+        if (rows) {
+          if (typeof rows.scrollTo === 'function') rows.scrollTo({ top: rows.scrollHeight, behavior: 'smooth' });
+          else rows.scrollTop = rows.scrollHeight;
+        }
+        [...this.host.nativeElement.querySelectorAll<HTMLInputElement>('input[aria-label]')]
+          .find((input) => input.getAttribute('aria-label') === field)
+          ?.focus({ preventScroll: true });
+      },
+      { injector: this.injector },
+    );
   }
 }

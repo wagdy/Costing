@@ -42,6 +42,8 @@ import { SupplierPaymentEntry, SupplierPaymentFields, newSupplierPayment, paymen
 import { ThreeWayMatchPanel, fillFromOrder } from './three-way-match';
 import { PickRow } from '../shared/pick-row';
 import { LocationSelect, locationParam } from './location-select';
+import { PhotoSource } from './end-of-day-photo';
+import { InvoiceWorkspace } from './invoice-workspace';
 
 // A supplier's invoice, in two steps. Entered as it is written (who from, their number and date,
 // each line in the unit billed, and a photo of the paper), then saved as a draft and reviewed;
@@ -69,6 +71,7 @@ import { LocationSelect, locationParam } from './location-select';
     FormsModule,
     InvoiceLinesTable,
     InvoiceView,
+    InvoiceWorkspace,
     MatAutocompleteModule,
     MatButtonModule,
     MatButtonToggleModule,
@@ -262,6 +265,10 @@ import { LocationSelect, locationParam } from './location-select';
           @if (paper(); as p) {
             <button mat-button (click)="viewPaper(invoiceId, p)"><mat-icon>{{ icon(p) }}</mat-icon> {{ p }}</button>
             <button mat-button (click)="file.click()" [disabled]="saving()">Replace</button>
+            <button mat-button class="photo-toggle" (click)="photoShown.set(!photoShown())" [attr.aria-pressed]="photoShown()"
+              [attr.aria-label]="(photoShown() ? 'Hide' : 'Show') + ' the photo'">
+              <mat-icon>{{ photoShown() ? 'hide_image' : 'image' }}</mat-icon> {{ photoShown() ? 'Hide photo' : 'Show photo' }}
+            </button>
           } @else {
             <button mat-stroked-button (click)="file.click()" [disabled]="saving()"><mat-icon>add_a_photo</mat-icon> Attach the paper <span class="inline-ar">إرفاق الفاتورة</span></button>
           }
@@ -289,7 +296,10 @@ import { LocationSelect, locationParam } from './location-select';
       @if (materials().length === 0 && expenses().length === 0) {
         <p class="note">No raw materials or expense items yet: type one's name on a line to add it.</p>
       }
-      <app-invoice-lines [editor]="editor" [checks]="checks" />
+      <!-- The paper on the left, the lines on the right, in one fixed height: typed from without scrolling. -->
+      <app-invoice-workspace [photo]="correcting() ? null : paperSource()" [fileName]="paper() ?? ''" [photoShown]="photoShown()">
+        <app-invoice-lines [editor]="editor" [checks]="checks" />
+      </app-invoice-workspace>
       @if (order(); as o) {
         <app-three-way-match [order]="o" [editor]="editor" [canApprove]="approvals.canApprove()" [(closes)]="closes" />
       }
@@ -504,6 +514,14 @@ export class PurchasesPage {
   protected readonly review = signal<PurchaseInvoice | null>(null);
   // The attached paper's name, once one is.
   protected readonly paper = signal<string | null>(null);
+  // The paper, shown beside the lines (or hidden to give them the width); fetched again when replaced.
+  protected readonly photoShown = signal(true);
+  private readonly paperVersion = signal(0);
+  protected readonly paperSource = computed<PhotoSource | null>(() => {
+    this.paperVersion();
+    const id = this.invoiceId;
+    return this.paper() ? () => this.api.purchaseInvoiceFile(id) : null;
+  });
 
   // What the supplier field holds: text being typed, a supplier chosen, or one to add.
   protected get supplierEntry(): string | Supplier | AddNew | null {
@@ -990,6 +1008,7 @@ export class PurchasesPage {
       await firstValueFrom(this.api.savePurchaseInvoice(this.invoiceId, this.draft(true)));
       const saved = await firstValueFrom(this.api.attachPurchaseInvoiceFile(this.invoiceId, file));
       this.paper.set(saved.attachment?.fileName ?? file.name);
+      this.paperVersion.update((v) => v + 1);
       this.notify.info('The paper is attached.');
     } catch (error) {
       this.notify.error(error, 'The paper could not be attached.');

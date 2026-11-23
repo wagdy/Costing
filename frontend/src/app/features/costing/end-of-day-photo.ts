@@ -18,19 +18,22 @@ async function blobOf(source: PhotoSource): Promise<Blob> {
 const zoomSteps = [0.5, 0.75, 1, 1.5, 2, 3, 4];
 
 // A photo handed in, shown to be read and typed from: as wide as where it is shown, zoomed in and
-// out, dragged about when it is bigger, a quarter turn at a time for one taken sideways; full size
-// over the page, or saved. A PDF in the browser's own viewer.
+// out (the buttons, or the mouse wheel over it, the page not scrolling), dragged about when it is
+// bigger, fitted whole into its pane, a quarter turn at a time for one taken sideways; full size
+// over the page, or saved. A PDF in the browser's own viewer. variant "canvas": on a dark slate
+// canvas that fills its pane, for a white paper receipt to stand out (the invoice workspace's).
 @Component({
   selector: 'app-photo-viewer',
   imports: [MatButtonModule, MatIconModule, MatProgressBarModule],
+  host: { '[class.canvas]': "variant() === 'canvas'" },
   template: `
     <div class="bar">
       <span class="name" [title]="fileName()">{{ fileName() }}</span>
       @if (image()) {
         <button mat-icon-button (click)="zoomBy(-1)" [disabled]="zoom() <= steps[0]" title="Zoom out · تصغير" aria-label="Zoom out"><mat-icon>zoom_out</mat-icon></button>
-        <span class="level">{{ zoom() * 100 }}%</span>
+        <span class="level" aria-live="polite">{{ level() }}%</span>
         <button mat-icon-button (click)="zoomBy(1)" [disabled]="zoom() >= steps[steps.length - 1]" title="Zoom in · تكبير" aria-label="Zoom in"><mat-icon>zoom_in</mat-icon></button>
-        <button mat-icon-button (click)="zoom.set(1)" title="Fit the width · ملء العرض" aria-label="Fit the width"><mat-icon>fit_screen</mat-icon></button>
+        <button mat-icon-button (click)="fit()" title="Fit to the pane · ملء الإطار" aria-label="Fit to the pane"><mat-icon>fit_screen</mat-icon></button>
         <button mat-icon-button (click)="turn()" title="Turn · تدوير" aria-label="Turn a quarter"><mat-icon>rotate_right</mat-icon></button>
       }
       @if (large()) {
@@ -42,8 +45,8 @@ const zoomSteps = [0.5, 0.75, 1, 1.5, 2, 3, 4];
       <p class="error">{{ error() }}</p>
     } @else if (image(); as src) {
       <div #stage class="stage" [class.dragging]="dragging()" (pointerdown)="grab($event)" (pointermove)="drag($event)" (pointerup)="drop($event)"
-        (pointercancel)="drop($event)">
-        <img [src]="src" [alt]="fileName()" [style.width.%]="zoom() * 100" draggable="false" />
+        (pointercancel)="drop($event)" (wheel)="wheel($event)">
+        <img #photo [src]="src" [alt]="fileName()" [style.width.%]="zoom() * 100" draggable="false" />
       </div>
     } @else if (document(); as src) {
       <iframe class="stage" [src]="src" [title]="fileName()"></iframe>
@@ -108,6 +111,38 @@ const zoomSteps = [0.5, 0.75, 1, 1.5, 2, 3, 4];
       padding: 12px;
       color: var(--mat-sys-error);
     }
+    /* On a dark slate canvas filling its pane: the white paper stands out. */
+    :host(.canvas) {
+      height: 100%;
+      border-color: #1e293b;
+      background: #0f172a;
+    }
+    :host(.canvas) .bar {
+      flex: none;
+      border-bottom-color: #334155;
+      background: #1e293b;
+      color: #e2e8f0;
+
+      .name,
+      .level {
+        color: #cbd5e1;
+      }
+      button:not(:disabled) {
+        color: #e2e8f0;
+      }
+    }
+    :host(.canvas) .stage {
+      flex: 1;
+      min-height: 0;
+      height: auto;
+      background: #0f172a;
+    }
+    :host(.canvas) img {
+      box-shadow: 0 6px 24px rgb(0 0 0 / 45%);
+    }
+    :host(.canvas) .error {
+      color: #fca5a5;
+    }
   `,
 })
 export class PhotoViewer {
@@ -118,9 +153,12 @@ export class PhotoViewer {
   readonly fileName = input.required<string>();
   // Offers to open it full size over the page; not from there.
   readonly large = input(true);
+  readonly variant = input<'light' | 'canvas'>('light');
 
   protected readonly steps = zoomSteps;
   protected readonly zoom = signal(1);
+  protected readonly level = computed(() => Math.round(this.zoom() * 100));
+  private readonly photo = viewChild<ElementRef<HTMLImageElement>>('photo');
   protected readonly image = signal<string | null>(null);
   protected readonly document = signal<SafeResourceUrl | null>(null);
   protected readonly error = signal<string | null>(null);
@@ -139,9 +177,49 @@ export class PhotoViewer {
     inject(DestroyRef).onDestroy(() => this.release());
   }
 
+  // The next step up or down from where it is (the wheel leaves it between steps).
   protected zoomBy(step: number): void {
-    const at = zoomSteps.indexOf(this.zoom());
-    this.zoom.set(zoomSteps[Math.min(zoomSteps.length - 1, Math.max(0, (at < 0 ? 2 : at) + step))]);
+    const now = this.zoom();
+    const next = step > 0 ? zoomSteps.find((z) => z > now + 0.001) : [...zoomSteps].reverse().find((z) => z < now - 0.001);
+    this.zoom.set(next ?? (step > 0 ? zoomSteps[zoomSteps.length - 1] : zoomSteps[0]));
+  }
+
+  // The whole photo in its pane: as wide as the pane at most, as tall as it at most.
+  protected fit(): void {
+    const stage = this.stage()?.nativeElement;
+    const photo = this.photo()?.nativeElement;
+    if (!stage || !photo?.naturalWidth || !photo.naturalHeight || !stage.clientWidth) {
+      this.zoom.set(1);
+      return;
+    }
+    const whole = (stage.clientHeight * photo.naturalWidth) / (stage.clientWidth * photo.naturalHeight);
+    this.zoom.set(Math.max(zoomSteps[0], Math.min(1, Math.round(whole * 100) / 100)));
+    stage.scrollTo({ left: 0, top: 0 });
+  }
+
+  // The wheel over the photo zooms it (the page does not scroll), the point under the pointer kept
+  // where it is.
+  protected wheel(event: WheelEvent): void {
+    const stage = this.stage()?.nativeElement;
+    if (!stage || !event.deltaY) {
+      return;
+    }
+    event.preventDefault();
+    const before = this.zoom();
+    const after = Math.max(zoomSteps[0], Math.min(zoomSteps[zoomSteps.length - 1], before * (event.deltaY < 0 ? 1.1 : 1 / 1.1)));
+    if (after === before) {
+      return;
+    }
+    const box = stage.getBoundingClientRect();
+    const [x, y] = [event.clientX - box.left, event.clientY - box.top];
+    const [atX, atY] = [stage.scrollLeft + x, stage.scrollTop + y];
+    this.zoom.set(Math.round(after * 1000) / 1000);
+    const nextFrame = globalThis.requestAnimationFrame ?? ((then: () => void) => setTimeout(then, 0));
+    nextFrame(() => {
+      const grown = after / before;
+      stage.scrollLeft = atX * grown - x;
+      stage.scrollTop = atY * grown - y;
+    });
   }
 
   // A quarter turn clockwise, drawn again upright: the page around it lays it out as it now is.

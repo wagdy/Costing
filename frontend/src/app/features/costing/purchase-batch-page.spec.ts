@@ -385,6 +385,42 @@ describe('a day’s purchases entered together', () => {
       cashTax: 420, cashSalesCollected: 3_420, cashPaidOut: 450, netCashInTill: 2_970,
     } satisfies EndOfDay;
 
+    it('types each from its photo side by side in one fixed workspace: the photo hidden or shown, five more lines in the same frame', async () => {
+      endOfDay.day.mockImplementation((date: string) => of(date === '2026-10-13' ? closed : null));
+      const { fixture, el } = await render();
+      fixture.detectChanges();
+      const settle = async () => {
+        await fixture.whenStable();
+        fixture.detectChanges();
+      };
+      const [first, second] = [...el.querySelectorAll('section.block')];
+      // Each its photo on the left of its lines, in one workspace.
+      expect([first, second].map((b) => b.querySelector('app-invoice-workspace .split')!.classList.contains('with-photo'))).toEqual([true, true]);
+      expect(first.querySelector('.photo-pane app-photo-viewer.canvas')).not.toBeNull();
+      expect(first.querySelector('.lines-pane app-invoice-lines')).not.toBeNull();
+
+      // Hidden: the lines take the whole width; shown again, beside them.
+      first.querySelector<HTMLButtonElement>('[aria-label="Invoice 1, hide the photo"]')!.click();
+      await settle();
+      expect(first.querySelector('.photo-pane')).toBeNull();
+      expect(first.querySelector('.split')!.classList.contains('with-photo')).toBe(false);
+      expect(second.querySelector('.photo-pane')).not.toBeNull();
+      first.querySelector<HTMLButtonElement>('[aria-label="Invoice 1, show the photo"]')!.click();
+      await settle();
+      expect(first.querySelector('.photo-pane')).not.toBeNull();
+
+      // Five lines more: in the lines' own scrolling region; the totals and the photo where they were.
+      for (let i = 0; i < 5; i++) {
+        first.querySelector<HTMLButtonElement>('.foot .add-line')!.click();
+        await settle();
+      }
+      expect(first.querySelectorAll('.lines-pane .rows tbody tr').length).toBe(6);
+      expect(first.querySelectorAll('.lines-pane .foot').length).toBe(1);
+      expect(first.querySelector('.rows')!.contains(first.querySelector('.foot'))).toBe(false);
+      expect(first.querySelectorAll('.photo-pane').length).toBe(1);
+      expect(text(first.querySelector('.foot .count')!)).toBe('6 items · 6 بند');
+    });
+
     it('opens the date as its invoices: each with its supplier, paid as handed in, its photo above its lines, and its total matched', async () => {
       endOfDay.day.mockImplementation((date: string) => of(date === '2026-10-13' ? closed : null));
       const { fixture, el, page } = await render();
@@ -484,7 +520,9 @@ describe('a day’s purchases entered together', () => {
       const { fixture, el, page, ids } = await twoInvoices();
       expect(page['total']()).toBe(505);
       fixture.detectChanges();
-      expect(text(el.querySelector('.block .paper')!)).toBe('image receipt.jpgswap_horizclose');
+      // The paper attached here is the photo its lines are typed from: shown beside them, hidden at a tap.
+      expect(text(el.querySelector('.block .paper')!)).toBe('hide_image Hide photo image receipt.jpgswap_horizclose');
+      expect(el.querySelector('.block app-invoice-workspace .photo-pane')).not.toBeNull();
       expect(text([...el.querySelectorAll('.block .paper')][1])).toBe('add_a_photo Attach the paper إرفاق الفاتورة');
       attachPurchaseInvoiceFile.mockImplementation((id: string) => of({ ...posted(id, nile, 85, 'OnCredit'), attachment: { fileName: 'receipt.jpg' } }));
 
