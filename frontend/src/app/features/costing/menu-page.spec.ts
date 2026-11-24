@@ -4,9 +4,13 @@ import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dial
 import { provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
-import { Menu, MenuItem, MenuItemsQuery, MenuSalesApi } from '../../core/costing/menu-sales.api';
+import { CostingApi, RecipeCostCard } from '../../core/costing/costing.api';
+import { Menu, MenuAddOn, MenuItem, MenuItemsQuery, MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { smartMatch } from '../shared/smart-search';
 import { NotifyService } from '../../core/ui/notify.service';
+import { ConfirmDialog } from '../shared/confirm-dialog';
+import { AddOnDialog } from './add-on-dialog';
+import { ManageCategoriesDialog, MenuCategoryDeleteDialog } from './menu-categories';
 import { MenuItemDialog, MenuPage } from './menu-page';
 
 const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
@@ -30,8 +34,18 @@ const menu: Menu = {
     { id: 3, name: 'Grill', nameAr: null, displayOrder: 2, items: 0 },
   ],
   items: [margherita, lemonade, grill],
-  addOns: [{ id: 3, name: 'Cheese', nameAr: 'جبنة', price: 15, isDeleted: false }],
+  addOns: [
+    {
+      id: 3, name: 'Cheese', nameAr: 'جبنة', price: 15, isDeleted: false,
+      soldOn: { allItems: false, categoryIds: [1], categories: ['Pizza'], itemIds: [20], items: 2 },
+    },
+  ],
 };
+// The cheese's costing card: its recipe, 6 a portion against 15, so 40% (above the target).
+const cheeseCard = {
+  targetKind: 'AddOn', catalogItemId: 3, variantId: null, itemCode: 'A3', recipe: 'Extra cheese', recipeName: 'Extra cheese', recipeAr: null,
+  hasRecipe: true, costPerPortion: 6, foodCostPercentActual: 40, status: 'AboveTarget',
+} as unknown as RecipeCostCard;
 
 // The server's side of the Menu screen over the items held here: the menu without its items, and
 // its items a page at a time (a category, a search, the deleted ones only), in the menu's order.
@@ -45,7 +59,10 @@ const menuItems = (q: MenuItemsQuery) => {
 };
 
 describe('the menu', () => {
-  const api = { menuSummary: vi.fn(), menuItems: vi.fn(menuItems), importMenu: vi.fn(), deleteItem: vi.fn(), restoreItem: vi.fn() };
+  const api = {
+    menuSummary: vi.fn(), menuItems: vi.fn(menuItems), importMenu: vi.fn(), deleteItem: vi.fn(), restoreItem: vi.fn(), deleteAddOn: vi.fn(), exportMenu: vi.fn(),
+  };
+  const costing = { menu: vi.fn() };
   const notify = { info: vi.fn(), error: vi.fn() };
   const open = vi.fn();
 
@@ -54,6 +71,7 @@ describe('the menu', () => {
       providers: [
         provideRouter([]),
         { provide: MenuSalesApi, useValue: api },
+        { provide: CostingApi, useValue: costing },
         { provide: AuthService, useValue: { me: () => null, can: () => canChange } },
         { provide: NotifyService, useValue: notify },
         { provide: MatDialog, useValue: { open } },
@@ -90,6 +108,10 @@ describe('the menu', () => {
     api.menuItems.mockClear();
     api.importMenu.mockReset();
     api.restoreItem.mockReset().mockReturnValue(of(grill));
+    api.deleteItem.mockReset().mockReturnValue(of(lemonade));
+    api.deleteAddOn.mockReset().mockReturnValue(of(menu.addOns[0]));
+    api.exportMenu.mockReset().mockReturnValue(of(new Blob(['xlsx'])));
+    costing.menu.mockReset().mockReturnValue(of([cheeseCard]));
     notify.info.mockReset();
     notify.error.mockReset();
     open.mockReset();
@@ -105,9 +127,14 @@ describe('the menu', () => {
     expect(api.menuItems).toHaveBeenCalledTimes(1);
     expect(api.menuItems).toHaveBeenCalledWith({ deleted: true, pageSize: 1 });
     expect(text(el.querySelector('.show-deleted')!)).toContain('Show deleted · المحذوفة (1)');
-    // Each category with how many items it has; one with none can be deleted.
-    expect([...el.querySelectorAll('.categories .chip')].map((c) => [text(c.querySelector('.count')!), c.querySelectorAll('button').length])).toEqual([
-      ['1', 1], ['1', 1], ['0', 2],
+    // No second row of the categories: each card is edited or deleted where it is; All items is not one.
+    expect(el.querySelector('.categories')).toBeNull();
+    expect([...el.querySelectorAll('.dir-cell')].map((c) => [...c.querySelectorAll('.dir-actions button')].map((b) => b.getAttribute('aria-label')))).toEqual([
+      ['Edit Pizza', 'Delete Pizza'], ['Edit Drinks', 'Delete Drinks'], ['Edit Grill', 'Delete Grill'],
+    ]);
+    expect(el.querySelector('.dir-card.all')!.closest('.dir-cell')).toBeNull();
+    expect([...el.querySelectorAll('.toolbar button')].map(text).filter((t) => /Manage categories|Export Excel|Template|Import/.test(t)).map((t) => t.replace(/^\w+ /, ''))).toEqual([
+      'Manage categories إدارة الأقسام', 'Export Excel تصدير إلى إكسل', 'Template النموذج', 'Import استيراد',
     ]);
   });
 
@@ -122,7 +149,66 @@ describe('the menu', () => {
     page['showDeleted'].set(true);
     await settle();
     expect(rows()).toEqual([['30', 'Mixed grillDeletedمحذوف', 'Grill', 'By add-ons', '—', '—']]);
-    expect([...el.querySelectorAll('table[aria-label="Add-ons"] tbody td')].slice(0, 3).map(text)).toEqual(['A3', 'Cheeseجبنة', 'L.E 15.00']);
+    // Each add-on by its code, its names, the recipe it sells by, its cost, price and food cost, and where it is sold.
+    expect([...el.querySelectorAll('table[aria-label="Add-ons"] tbody td')].slice(0, 7).map(text)).toEqual([
+      'A3', 'Cheeseجبنة', 'Extra cheese', 'L.E 6.00', 'L.E 15.00', '40.0%', 'Pizza, 1 item',
+    ]);
+    expect(el.querySelector('table[aria-label="Add-ons"] td.over')).not.toBeNull();
+  });
+
+  it('makes and changes an add-on in its own dialog, and deletes one only once asked, never with the browser\'s prompts', async () => {
+    const prompt = vi.spyOn(window, 'prompt');
+    const confirm = vi.spyOn(window, 'confirm');
+    const { page } = await render();
+
+    open.mockReturnValue({ afterClosed: () => of(undefined) });
+    await page['editAddOn']();
+    expect(open).toHaveBeenLastCalledWith(AddOnDialog, expect.objectContaining({ data: { addOn: undefined } }));
+    await page['editAddOn'](menu.addOns[0]);
+    expect(open).toHaveBeenLastCalledWith(AddOnDialog, expect.objectContaining({ data: { addOn: menu.addOns[0] } }));
+
+    // Saved in the dialog: said, and the menu read again.
+    open.mockReturnValue({ afterClosed: () => of({ ...menu.addOns[0], id: 8, name: 'Fries' } as MenuAddOn) });
+    await page['editAddOn']();
+    expect(notify.info).toHaveBeenCalledWith('Fries saved, as A8.');
+
+    // Delete: Cancel keeps it; confirmed, it goes.
+    open.mockReturnValue({ afterClosed: () => of(false) });
+    await page['deleteAddOn'](menu.addOns[0]);
+    expect(open).toHaveBeenLastCalledWith(ConfirmDialog, expect.anything());
+    expect(api.deleteAddOn).not.toHaveBeenCalled();
+    open.mockReturnValue({ afterClosed: () => of(true) });
+    await page['deleteAddOn'](menu.addOns[0]);
+    expect(api.deleteAddOn).toHaveBeenCalledWith(3);
+
+    // An item too: asked in a dialog first.
+    open.mockReturnValue({ afterClosed: () => of(true) });
+    await page['remove'](lemonade);
+    expect(api.deleteItem).toHaveBeenCalledWith(20);
+    expect(prompt).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('manages the categories in their own dialogs, and exports the menu as it is', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:menu');
+    URL.revokeObjectURL = vi.fn();
+    const { el, page, settle } = await render();
+
+    open.mockReturnValue({ afterClosed: () => of(false) });
+    [...el.querySelectorAll<HTMLButtonElement>('.toolbar button')].find((b) => text(b).includes('Manage categories'))!.click();
+    expect(open).toHaveBeenLastCalledWith(ManageCategoriesDialog, expect.objectContaining({ data: { from: 'menu' } }));
+
+    open.mockReturnValue({ afterClosed: () => of(undefined) });
+    (el.querySelector('.dir-cell .dir-actions button[aria-label="Delete Pizza"]') as HTMLButtonElement).click();
+    expect(open).toHaveBeenLastCalledWith(MenuCategoryDeleteDialog, expect.objectContaining({ data: { category: menu.categories[0], categories: menu.categories } }));
+
+    await page['exportExcel']();
+    expect(api.exportMenu).toHaveBeenCalledWith(false);
+    expect(URL.createObjectURL).toHaveBeenCalled();
+    page['showDeleted'].set(true);
+    await settle();
+    await page['exportExcel']();
+    expect(api.exportMenu).toHaveBeenLastCalledWith(true);
   });
 
   it('pages a long category 25 at a time', async () => {
@@ -178,7 +264,9 @@ describe('the menu', () => {
     const { el } = await render(false);
 
     expect(el.querySelectorAll('tbody button')).toHaveLength(0);
-    expect([...el.querySelectorAll('.toolbar > button')].map(text)).toEqual([]);
+    expect(el.querySelector('.dir-actions')).toBeNull();
+    // Reading it, it can still be exported.
+    expect([...el.querySelectorAll('.toolbar > button')].map(text)).toEqual(['table_view Export Excel تصدير إلى إكسل']);
   });
 
   it('marks a combo offer and sends its changes to Recipes, never changing it here', async () => {

@@ -2,7 +2,9 @@ using MediatR;
 using Costing.Application.Common;
 using Costing.Application.RawMaterials;
 using Costing.Domain.Common;
+using Costing.Domain.Approvals;
 using Costing.Domain.Menu;
+using Costing.Domain.Recipes;
 
 namespace Costing.Application.Menu;
 
@@ -27,11 +29,42 @@ public sealed record MenuItemDto(
         item.AddOnIds, item.ComboOfferId, item.AvailableInPos, item.AvailableInDelivery, item.AddOnsRequired, item.AddOnsSingleChoice);
 }
 
+// SoldOn: the items it is offered with, as the Menu screen says it (AddOnScope).
 public sealed record AddOnDto(int Id, string Name, string? NameAr, decimal Price, bool IsDeleted, bool IsAvailable = true, bool AvailableInPos = true,
-    bool AvailableInDelivery = true)
+    bool AvailableInDelivery = true, AddOnScopeDto? SoldOn = null)
 {
-    public static AddOnDto From(AddOn addOn) =>
-        new(addOn.Id, addOn.Name, addOn.NameAr, addOn.Price, addOn.IsDeleted, addOn.IsAvailable, addOn.AvailableInPos, addOn.AvailableInDelivery);
+    public static AddOnDto From(AddOn addOn, AddOnScopeDto? soldOn = null) =>
+        new(addOn.Id, addOn.Name, addOn.NameAr, addOn.Price, addOn.IsDeleted, addOn.IsAvailable, addOn.AvailableInPos, addOn.AvailableInDelivery, soldOn);
+}
+
+// Where an add-on is offered, as the items that carry it (MenuItem.AddOnIds, what the POS and the
+// delivery app read): every item on the menu (AllItems), the categories whose every item has it,
+// and the items besides those. Items: how many in all. Deleted items and combos are not counted.
+public sealed record AddOnScopeDto(bool AllItems, IReadOnlyList<int> CategoryIds, IReadOnlyList<string> Categories, IReadOnlyList<int> ItemIds, int Items);
+
+public static class AddOnScope
+{
+    // The items an add-on can be offered with: on the menu, and not a combo (a combo's are its dishes').
+    public static bool Offers(MenuItem item) => !item.IsDeleted && !item.IsCombo;
+
+    public static AddOnScopeDto Of(int addOnId, IReadOnlyList<MenuItem> items, IReadOnlyList<MenuCategory> categories)
+    {
+        var live = items.Where(Offers).ToList();
+        var carrying = live.Where(i => i.AddOnIds.Contains(addOnId)).ToList();
+        if (carrying.Count == 0)
+            return new AddOnScopeDto(false, [], [], [], 0);
+        if (carrying.Count == live.Count)
+            return new AddOnScopeDto(true, [], [], [], carrying.Count);
+
+        var byCategory = live.GroupBy(i => i.Category, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        var whole = categories
+            .Where(c => byCategory.TryGetValue(c.Name, out var inIt) && inIt.All(i => i.AddOnIds.Contains(addOnId)))
+            .ToList();
+        var covered = whole.Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new AddOnScopeDto(
+            false, whole.Select(c => c.Id).ToList(), whole.Select(c => c.Name).ToList(),
+            carrying.Where(i => !covered.Contains(i.Category)).Select(i => i.Id).ToList(), carrying.Count);
+    }
 }
 
 public sealed record MenuDto(IReadOnlyList<MenuCategoryDto> Categories, IReadOnlyList<MenuItemDto> Items, IReadOnlyList<AddOnDto> AddOns);
@@ -54,12 +87,13 @@ internal static class MenuReader
         var items = await menu.GetItemsAsync(cancellationToken);
         var counts = items.Where(i => !i.IsDeleted).GroupBy(i => i.Category, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
-        var categories = (await menu.GetCategoriesAsync(cancellationToken))
+        var everyCategory = await menu.GetCategoriesAsync(cancellationToken);
+        var categories = everyCategory
             .Select(c => new MenuCategoryDto(c.Id, c.Name, c.NameAr, c.DisplayOrder, counts.GetValueOrDefault(c.Name)))
             .ToList();
         return new MenuDto(
             categories, includeItems ? items.Select(MenuItemDto.From).ToList() : [],
-            (await menu.GetAddOnsAsync(cancellationToken)).Select(AddOnDto.From).ToList());
+            (await menu.GetAddOnsAsync(cancellationToken)).Select(a => AddOnDto.From(a, AddOnScope.Of(a.Id, items, everyCategory))).ToList());
     }
 }
 
@@ -133,21 +167,81 @@ internal sealed class SaveMenuCategoryHandler(IMenuRepository menu, IUnitOfWork 
     }
 }
 
-// Only an empty one: its items are moved to another first.
-public sealed record DeleteMenuCategoryCommand(int Id) : IRequest<MenuDto>;
+// What deleting a category would leave without one (the Manage categories dialog asks it first): its
+// items on the menu, its deleted ones (past sales and recipes still name them), and the recipes the
+// items sell by. A system category (the combo offers') is never deleted while it holds them.
+public sealed record MenuCategoryUsage(int Id, string Name, string? NameAr, int Items, int DeletedItems, int Recipes, bool IsSystem);
 
-internal sealed class DeleteMenuCategoryHandler(IMenuRepository menu, IUnitOfWork unitOfWork) : IRequestHandler<DeleteMenuCategoryCommand, MenuDto>
+public sealed record GetMenuCategoryUsageQuery(int Id) : IRequest<MenuCategoryUsage>;
+
+internal sealed class GetMenuCategoryUsageHandler(IMenuRepository menu, IRecipeRepository recipes)
+    : IRequestHandler<GetMenuCategoryUsageQuery, MenuCategoryUsage>
+{
+    public async Task<MenuCategoryUsage> Handle(GetMenuCategoryUsageQuery request, CancellationToken cancellationToken)
+    {
+        var category = await menu.GetCategoryAsync(request.Id, cancellationToken) ?? throw new NotFoundException("Menu category", request.Id);
+        return await MenuCategoryUsages.OfAsync(category, menu, recipes, cancellationToken);
+    }
+}
+
+internal static class MenuCategoryUsages
+{
+    public static IReadOnlyList<MenuItem> In(MenuCategory category, IReadOnlyList<MenuItem> items) =>
+        items.Where(i => string.Equals(i.Category, category.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    public static bool IsSystem(MenuCategory category) => string.Equals(category.Name, ComboOffer.MenuCategory, StringComparison.OrdinalIgnoreCase);
+
+    public static async Task<MenuCategoryUsage> OfAsync(
+        MenuCategory category, IMenuRepository menu, IRecipeRepository recipes, CancellationToken cancellationToken)
+    {
+        var inIt = In(category, await menu.GetItemsAsync(cancellationToken));
+        // Each item's recipe, and each of its sizes' own.
+        var targets = inIt.SelectMany(i => i.Variants.Select(v => RecipeTarget.ForVariant(i.Id, v.Id))
+            .Prepend(RecipeTarget.ForMenuItem(i.Id))).ToList();
+        var linked = targets.Count == 0 ? 0 : (await recipes.GetByTargetsAsync(targets, cancellationToken)).Count(r => !r.IsDeleted);
+        return new MenuCategoryUsage(category.Id, category.Name, category.NameAr, inIt.Count(i => !i.IsDeleted), inIt.Count(i => i.IsDeleted), linked, IsSystem(category));
+    }
+}
+
+// Deleted: an empty one at once; one holding items only with MoveToId, every item of it (deleted
+// ones too) moved into that category first, and with them the recipes they sell by. Never one left
+// naming a category that is gone. The combo offers' category, while it holds them, is not deleted.
+public sealed record DeleteMenuCategoryCommand(int Id, int? MoveToId = null) : IRequest<MenuDto>;
+
+internal sealed class DeleteMenuCategoryHandler(IMenuRepository menu, IRecipeRepository recipes, IUnitOfWork unitOfWork)
+    : IRequestHandler<DeleteMenuCategoryCommand, MenuDto>
 {
     public async Task<MenuDto> Handle(DeleteMenuCategoryCommand request, CancellationToken cancellationToken)
     {
         var category = await menu.GetCategoryAsync(request.Id, cancellationToken) ?? throw new NotFoundException("Menu category", request.Id);
-        var inIt = (await menu.GetItemsAsync(cancellationToken)).Count(i => !i.IsDeleted && string.Equals(i.Category, category.Name, StringComparison.OrdinalIgnoreCase));
-        if (inIt > 0)
-            throw new DomainException($"{category.Name} has {inIt} {(inIt == 1 ? "item" : "items")}: move them to another category first.");
+        var inIt = MenuCategoryUsages.In(category, await menu.GetItemsAsync(cancellationToken));
+        if (inIt.Count > 0)
+        {
+            if (MenuCategoryUsages.IsSystem(category) || inIt.Any(i => i.IsCombo))
+                throw new DomainException(
+                    $"{category.Name} holds the combo offers: they are changed on Recipes → Combos & offers, and stay in it. · قسم العروض المجمعة لا يُحذف وفيه عروض.");
+            if (request.MoveToId is not { } moveToId)
+            {
+                var usage = await MenuCategoryUsages.OfAsync(category, menu, recipes, cancellationToken);
+                throw new DomainException(
+                    $"{category.Name} has {Count(usage.Items, "item")}{(usage.DeletedItems > 0 ? $" (and {usage.DeletedItems} deleted)" : "")} and {Count(usage.Recipes, "recipe")}: choose the category they move to. · اختر القسم الذي تنتقل إليه أصنافه.");
+            }
+            if (moveToId == category.Id)
+                throw new DomainException("Move its items to another category, not to itself. · اختر قسمًا آخر.");
+            var target = await menu.GetCategoryAsync(moveToId, cancellationToken)
+                ?? throw new DomainException("The category to move them to is no longer there: choose another. · القسم المختار غير موجود.");
+            if (MenuCategoryUsages.IsSystem(target))
+                throw new DomainException($"{target.Name} is the combo offers' own: choose another. · اختر قسمًا آخر.");
+            foreach (var item in inIt)
+                item.MoveToCategory(target.Name);
+        }
+
         menu.RemoveCategory(category);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return await MenuReader.ReadAsync(menu, cancellationToken);
     }
+
+    private static string Count(int n, string what) => $"{n} {what}{(n == 1 ? "" : "s")}";
 }
 
 // ---- Items ----
@@ -223,32 +317,148 @@ internal sealed class SetMenuItemDeletedHandler(IMenuRepository menu, IUnitOfWor
 // ---- Add-ons ----
 
 // Offered (IsAvailable) or off for a while, and where: the POS, the delivery app.
+//
+// Recipe: the recipe it sells by (its stock taken by it, its cost its food cost), chosen when given:
+// one off the menu, or its own already; another's add-on or dish is refused, never taken from it.
+// Null: as it is. Recipe.RecipeId null: none (its old one goes back off the menu, kept).
+// SoldOn: the items it is offered with, set on them as given (every item, the categories' items, and
+// items by number), and taken off the rest; null: as it is. An item that cannot be without an add-on
+// (priced by them, or one required) keeps it, and is named. Never a menu item itself: an add-on is
+// sold on the items, by its code A{Id}.
 public sealed record SaveAddOnCommand(int? Id, string Name, string? NameAr, decimal Price, bool IsAvailable = true, bool AvailableInPos = true,
-    bool AvailableInDelivery = true) : IRequest<AddOnDto>, IRetryOnConflict;
+    bool AvailableInDelivery = true, AddOnRecipeChoice? Recipe = null, AddOnScopeInput? SoldOn = null) : IRequest<AddOnDto>, IRetryOnConflict;
 
-internal sealed class SaveAddOnHandler(IMenuRepository menu, IUnitOfWork unitOfWork) : IRequestHandler<SaveAddOnCommand, AddOnDto>
+public sealed record AddOnRecipeChoice(Guid? RecipeId);
+
+public sealed record AddOnScopeInput(bool AllItems, IReadOnlyList<int>? CategoryIds, IReadOnlyList<int>? ItemIds);
+
+internal sealed class SaveAddOnHandler(
+    IMenuRepository menu, IRecipeRepository recipes, IApprovalRequestRepository approvals, IUnitOfWork unitOfWork)
+    : IRequestHandler<SaveAddOnCommand, AddOnDto>
 {
     public async Task<AddOnDto> Handle(SaveAddOnCommand request, CancellationToken cancellationToken)
     {
         var name = request.Name?.Trim() ?? string.Empty;
         if ((await menu.GetAddOnsAsync(cancellationToken)).Any(a => a.Id != request.Id && !a.IsDeleted && string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase)))
-            throw new DomainException($"There is an add-on called {name} already.");
-        AddOn addOn;
-        if (request.Id is { } id)
-        {
-            addOn = await menu.GetAddOnAsync(id, cancellationToken) ?? throw new NotFoundException("Add-on", id);
-            addOn.Change(name, request.NameAr, request.Price);
-        }
-        else
-        {
-            addOn = new AddOn(name, request.NameAr, request.Price);
-            menu.AddAddOn(addOn);
-        }
+            throw new DomainException($"There is an add-on called {name} already. · توجد إضافة بهذا الاسم.");
 
-        addOn.SetAvailable(request.IsAvailable);
-        addOn.SetChannels(request.AvailableInPos, request.AvailableInDelivery);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
-        return AddOnDto.From(addOn);
+        AddOn? existing = null;
+        if (request.Id is { } id)
+            existing = await menu.GetAddOnAsync(id, cancellationToken) ?? throw new NotFoundException("Add-on", id);
+
+        // Everything checked before anything is saved.
+        var chosen = request.Recipe?.RecipeId is { } recipeId ? await ChosenRecipeAsync(recipeId, existing, cancellationToken) : null;
+        var items = await menu.GetItemsAsync(cancellationToken);
+        var offeredOn = request.SoldOn is { } scope ? await OfferedOnAsync(scope, items, cancellationToken) : null;
+        if (existing is not null && offeredOn is not null)
+            KeepsWhatItNeeds(existing.Id, offeredOn, items);
+
+        AddOn addOn = existing ?? new AddOn(name, request.NameAr, request.Price);
+        await unitOfWork.InTransactionAsync(async () =>
+        {
+            if (existing is null)
+                menu.AddAddOn(addOn);
+            else
+                addOn.Change(name, request.NameAr, request.Price);
+            addOn.SetAvailable(request.IsAvailable);
+            addOn.SetChannels(request.AvailableInPos, request.AvailableInDelivery);
+            // Saved first: a new one has its number now, which its recipe and its items name it by.
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            if (request.Recipe is not null)
+                await LinkAsync(addOn, chosen, cancellationToken);
+            if (offeredOn is not null)
+                Offer(addOn.Id, offeredOn, items);
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }, cancellationToken);
+
+        return AddOnDto.From(addOn, AddOnScope.Of(addOn.Id, items, await menu.GetCategoriesAsync(cancellationToken)));
+    }
+
+    // A recipe an add-on can sell by: there, not deleted, not waiting for a manager, and off the menu
+    // (or the add-on's own already).
+    private async Task<Recipe> ChosenRecipeAsync(Guid recipeId, AddOn? addOn, CancellationToken cancellationToken)
+    {
+        var recipe = await recipes.GetByIdAsync(recipeId, cancellationToken);
+        if (recipe is null || recipe.IsDeleted)
+            throw new DomainException("That recipe is no longer there, or was deleted: choose another. · الوصفة غير موجودة أو محذوفة.");
+        var own = addOn is not null && recipe.Target == RecipeTarget.ForAddOn(addOn.Id);
+        if (recipe.Target is { } target && !own)
+        {
+            var code = target.Kind == RecipeTargetKind.AddOn ? $"A{target.CatalogItemId}"
+                : target.VariantId is { } v ? $"{target.CatalogItemId}-{v}" : $"{target.CatalogItemId}";
+            throw new DomainException(
+                $"{recipe.Name ?? "That recipe"} already sells {code}: choose a recipe off the menu, or write one for this add-on. · الوصفة مرتبطة بـ {code}: اختر وصفة مستقلة.");
+        }
+        if (!own && (await approvals.GetPendingAsync(cancellationToken)).Any(r => r.RecordId == recipe.Id))
+            throw new DomainException($"{recipe.Name} waits for a manager's approval: link it once that is decided. · الوصفة بانتظار موافقة المدير.");
+        return recipe;
+    }
+
+    // Its recipe now the one chosen (or none): the one it had goes back off the menu under a name of
+    // its own, kept with its ingredients.
+    private async Task LinkAsync(AddOn addOn, Recipe? chosen, CancellationToken cancellationToken)
+    {
+        var target = RecipeTarget.ForAddOn(addOn.Id);
+        var current = await recipes.GetByTargetAsync(target, cancellationToken);
+        if (current is not null && current.Id == chosen?.Id)
+            return;
+        if (current is not null)
+        {
+            current.Unlink(current.Name ?? addOn.Name);
+            // Off its target before the chosen one takes it: one active recipe a target.
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+        chosen?.Define(chosen.Name, chosen.RecipeCategoryId, chosen.PlannedPrice, target);
+    }
+
+    // The items it is to be offered with, by number.
+    private async Task<HashSet<int>> OfferedOnAsync(AddOnScopeInput scope, IReadOnlyList<MenuItem> items, CancellationToken cancellationToken)
+    {
+        var live = items.Where(AddOnScope.Offers).ToList();
+        if (scope.AllItems)
+            return live.Select(i => i.Id).ToHashSet();
+
+        var categories = (await menu.GetCategoriesAsync(cancellationToken)).ToDictionary(c => c.Id);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var categoryId in scope.CategoryIds ?? [])
+            names.Add((categories.GetValueOrDefault(categoryId) ?? throw new DomainException($"There is no category {categoryId} on the menu. · القسم غير موجود.")).Name);
+
+        var byId = items.ToDictionary(i => i.Id);
+        var chosen = live.Where(i => names.Contains(i.Category)).Select(i => i.Id).ToHashSet();
+        foreach (var itemId in scope.ItemIds ?? [])
+        {
+            var item = byId.GetValueOrDefault(itemId) ?? throw new DomainException($"There is no item {itemId} on the menu. · الصنف {itemId} غير موجود.");
+            if (!AddOnScope.Offers(item))
+                throw new DomainException($"{item.Name} is {(item.IsCombo ? "a combo: its dishes carry the add-ons" : "deleted")}. · {item.Name} لا يُضاف له.");
+            chosen.Add(item.Id);
+        }
+        return chosen;
+    }
+
+    // Taken off an item that cannot be without an add-on (priced by them, or one required) when it is
+    // its only one: refused, naming the item, before anything changes.
+    private static void KeepsWhatItNeeds(int addOnId, HashSet<int> offeredOn, IReadOnlyList<MenuItem> items)
+    {
+        var stranded = items.Where(AddOnScope.Offers).FirstOrDefault(i =>
+            !offeredOn.Contains(i.Id) && i.AddOnIds.Length == 1 && i.AddOnIds[0] == addOnId && (i.IsPriceBasedOnAddons || i.AddOnsRequired));
+        if (stranded is not null)
+            throw new DomainException(
+                $"{stranded.Name} ({stranded.Id}) {(stranded.IsPriceBasedOnAddons ? "is priced by its add-ons" : "requires an add-on")} and this is its only one: keep it there, or give the item another first. · {stranded.Name} يحتاج إضافة واحدة على الأقل.");
+    }
+
+    // On the items chosen (at the end of their list, as the last offered), off the others on the menu.
+    private static void Offer(int addOnId, HashSet<int> offeredOn, IReadOnlyList<MenuItem> items)
+    {
+        KeepsWhatItNeeds(addOnId, offeredOn, items);
+        foreach (var item in items.Where(AddOnScope.Offers))
+        {
+            var has = item.AddOnIds.Contains(addOnId);
+            if (offeredOn.Contains(item.Id) && !has)
+                item.SetAddOns([.. item.AddOnIds, addOnId]);
+            else if (!offeredOn.Contains(item.Id) && has)
+                item.SetAddOns(item.AddOnIds.Where(a => a != addOnId));
+        }
     }
 }
 

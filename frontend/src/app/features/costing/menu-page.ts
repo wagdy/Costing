@@ -1,3 +1,4 @@
+import { DecimalPipe } from '@angular/common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
@@ -14,7 +15,8 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
-import { AddOnFlags, Menu, MenuAddOn, MenuImportResult, MenuItem, MenuItemInput, MenuItemsPage, MenuItemsQuery, MenuSalesApi, addOnFlags } from '../../core/costing/menu-sales.api';
+import { CostingApi, RecipeCostCard } from '../../core/costing/costing.api';
+import { Menu, MenuAddOn, MenuCategory, MenuImportResult, MenuItem, MenuItemInput, MenuItemsPage, MenuItemsQuery, MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -25,6 +27,9 @@ import { SortOption, SortState } from '../shared/smart-search';
 import { Pager, PageSize } from '../shared/pager';
 import { debounced } from '../shared/debounced';
 import { SortControl } from '../shared/sort-control';
+import { confirmed } from '../shared/confirm-dialog';
+import { AddOnDialog, AddOnDialogData } from './add-on-dialog';
+import { deleteMenuCategory, editMenuCategory, isSystemCategory, manageMenuCategories } from './menu-categories';
 
 type MenuSort = 'menu' | 'code' | 'name' | 'category' | 'price';
 
@@ -242,6 +247,7 @@ export class MenuItemDialog {
 @Component({
   selector: 'app-menu-page',
   imports: [
+    DecimalPipe,
     FilterSelect,
     FormsModule,
     MatButtonModule,
@@ -281,7 +287,14 @@ export class MenuItemDialog {
       </mat-slide-toggle>
       <span class="spacer"></span>
       @if (canChange) {
-        <button mat-stroked-button (click)="template()"><mat-icon>download</mat-icon> Template <span class="inline-ar">النموذج</span></button>
+        <button mat-stroked-button type="button" class="manage" (click)="manageCategories()"><mat-icon>category</mat-icon> Manage categories <span class="inline-ar">إدارة الأقسام</span></button>
+      }
+      <button mat-stroked-button type="button" class="export" (click)="exportExcel()" [disabled]="busy()"
+        [matTooltip]="showDeleted() ? 'The menu as it is, the deleted items too' : 'The menu as it is: items, sizes, costs and add-ons'">
+        <mat-icon>table_view</mat-icon> Export Excel <span class="inline-ar">تصدير إلى إكسل</span>
+      </button>
+      @if (canChange) {
+        <button mat-stroked-button (click)="template()" matTooltip="A blank sheet to import from"><mat-icon>download</mat-icon> Template <span class="inline-ar">النموذج</span></button>
         <button mat-stroked-button type="button" (click)="picker.click()" [disabled]="busy()"><mat-icon>upload_file</mat-icon> Import <span class="inline-ar">استيراد</span></button>
         <input #picker type="file" accept=".xlsx" (change)="import($event)" hidden aria-label="The menu's sheet" />
         <button mat-flat-button (click)="edit()" [disabled]="!menu()?.categories?.length"><mat-icon>add</mat-icon> New item <span class="inline-ar">صنف جديد</span></button>
@@ -313,32 +326,23 @@ export class MenuItemDialog {
           <span class="count">{{ liveCount() }} items, 25 a page</span>
         </button>
         @for (c of m.categories; track c.id) {
-          <button type="button" class="dir-card" (click)="openCategory(c.name)" [attr.aria-label]="c.name + ', ' + c.items + ' items'">
-            <strong>{{ c.name }}</strong>
-            @if (c.nameAr) {
-              <span class="ar-name" dir="rtl">{{ c.nameAr }}</span>
+          <div class="dir-cell">
+            <button type="button" class="dir-card" (click)="openCategory(c.name)" [attr.aria-label]="c.name + ', ' + c.items + ' items'">
+              <strong>{{ c.name }}</strong>
+              @if (c.nameAr) {
+                <span class="ar-name" dir="rtl">{{ c.nameAr }}</span>
+              }
+              <span class="count">{{ c.items }} {{ c.items === 1 ? 'item' : 'items' }} · {{ c.items }} صنف</span>
+            </button>
+            @if (canChange && !system(c)) {
+              <span class="dir-actions">
+                <button mat-icon-button type="button" (click)="editCategory(c)" [attr.aria-label]="'Edit ' + c.name" matTooltip="Edit · تعديل"><mat-icon>edit</mat-icon></button>
+                <button mat-icon-button type="button" (click)="removeCategory(c)" [attr.aria-label]="'Delete ' + c.name" matTooltip="Delete · حذف"><mat-icon>delete</mat-icon></button>
+              </span>
             }
-            <span class="count">{{ c.items }} {{ c.items === 1 ? 'item' : 'items' }} · {{ c.items }} صنف</span>
-          </button>
+          </div>
         }
       </div>
-      <section class="categories" aria-label="Categories">
-        @for (c of m.categories; track c.id) {
-          <span class="chip">
-            {{ c.name }}@if (c.nameAr) {<span class="inline-ar">{{ c.nameAr }}</span>}
-            <span class="count">{{ c.items }}</span>
-            @if (canChange) {
-              <button mat-icon-button class="mini" (click)="renameCategory(c.id, c.name, c.nameAr)" [attr.aria-label]="'Rename ' + c.name"><mat-icon>edit</mat-icon></button>
-              @if (!c.items) {
-                <button mat-icon-button class="mini" (click)="deleteCategory(c.id, c.name)" [attr.aria-label]="'Delete ' + c.name"><mat-icon>close</mat-icon></button>
-              }
-            }
-          </span>
-        }
-        @if (canChange) {
-          <button mat-button (click)="addCategory()"><mat-icon>add</mat-icon> Category <span class="inline-ar">قسم</span></button>
-        }
-      </section>
       } @else if (pageError(); as message) {
         <p class="error" role="alert">{{ message }} <button mat-button type="button" (click)="reloadPage()">Try again · إعادة المحاولة</button></p>
       } @else {
@@ -416,59 +420,81 @@ export class MenuItemDialog {
       }
       }
 
-      <h2 class="section">Add-ons <span class="inline-ar">الإضافات</span></h2>
-      <div class="table-wrap narrow">
-        <table class="grid" aria-label="Add-ons">
+      <div class="section-head">
+        <h2 class="section">Add-ons <span class="inline-ar">الإضافات</span></h2>
+        <span class="spacer"></span>
+        @if (canChange) {
+          <button mat-flat-button type="button" class="add-on-new" (click)="editAddOn()"><mat-icon>add</mat-icon> Add-on <span class="inline-ar">إضافة</span></button>
+        }
+      </div>
+      <div class="table-wrap">
+        <table class="grid add-ons" aria-label="Add-ons">
           <thead>
             <tr>
               <th>Code<span class="ar">الكود</span></th>
               <th>Add-on<span class="ar">الإضافة</span></th>
+              <th>Linked recipe<span class="ar">الوصفة</span></th>
+              <th class="num">Cost<span class="ar">التكلفة</span></th>
               <th class="num">Price<span class="ar">السعر</span></th>
-              <th>Sold on<span class="ar">البيع</span></th>
+              <th class="num">Food cost %<span class="ar">نسبة التكلفة</span></th>
+              <th>Sold on<span class="ar">متاح على</span></th>
               <th><span class="visually-hidden">Actions</span></th>
             </tr>
           </thead>
           <tbody>
             @for (a of m.addOns; track a.id) {
+              @let card = addOnCard(a.id);
               <tr [class.voided]="a.isDeleted">
                 <td class="code">A{{ a.id }}</td>
-                <td>{{ a.name }}@if (a.nameAr) {<span class="inline-ar">{{ a.nameAr }}</span>}</td>
-                <td class="num">{{ a.price | money }}</td>
-                <td class="sold-on">
-                  @if (!a.isDeleted && canChange) {
-                    <button type="button" class="flag" [class.on]="a.isAvailable !== false" (click)="flipAddOn(a, 'isAvailable')"
-                      [attr.aria-pressed]="a.isAvailable !== false">On sale</button>
-                    <button type="button" class="flag" [class.on]="a.availableInPos !== false" (click)="flipAddOn(a, 'availableInPos')"
-                      [attr.aria-pressed]="a.availableInPos !== false">POS</button>
-                    <button type="button" class="flag" [class.on]="a.availableInDelivery !== false"
-                      (click)="flipAddOn(a, 'availableInDelivery')" [attr.aria-pressed]="a.availableInDelivery !== false">App</button>
-                  } @else if (!a.isDeleted) {
-                    <!-- Read only: where it is sold, as labels. -->
-                    <span class="flag" [class.on]="a.isAvailable !== false">On sale</span>
-                    <span class="flag" [class.on]="a.availableInPos !== false">POS</span>
-                    <span class="flag" [class.on]="a.availableInDelivery !== false">App</span>
+                <td>
+                  <strong>{{ a.name }}</strong>
+                  @if (a.nameAr) {
+                    <div class="muted small" dir="rtl">{{ a.nameAr }}</div>
+                  }
+                  @if (a.isDeleted) {
+                    <span class="tag bad">Deleted<span class="ar">محذوفة</span></span>
+                  } @else {
+                    @if (a.isAvailable === false) {
+                      <span class="tag warn">Not on sale<span class="ar">غير متاحة</span></span>
+                    }
+                    @if (a.availableInPos === false) {
+                      <span class="tag">Not on the POS<span class="ar">ليست في نقطة البيع</span></span>
+                    }
+                    @if (a.availableInDelivery === false) {
+                      <span class="tag">Not on the app<span class="ar">ليست في التوصيل</span></span>
+                    }
                   }
                 </td>
+                <td>
+                  @if (card?.hasRecipe) {
+                    {{ card!.recipeName ?? card!.recipe }}
+                  } @else {
+                    <span class="tag warn">No recipe<span class="ar">بلا وصفة</span></span>
+                  }
+                </td>
+                <td class="num">{{ card?.hasRecipe ? (card!.costPerPortion | money) : '—' }}</td>
+                <td class="num">{{ a.price | money }}</td>
+                <td class="num" [class.over]="card?.status === 'AboveTarget'">
+                  {{ card?.hasRecipe && card?.foodCostPercentActual !== null ? (card!.foodCostPercentActual | number: '1.1-1') + '%' : '—' }}
+                </td>
+                <td class="small">{{ soldOn(a) }}</td>
                 <td class="num actions">
                   @if (canChange) {
                     @if (a.isDeleted) {
-                      <button mat-icon-button (click)="restoreAddOn(a)" [attr.aria-label]="'Restore ' + a.name"><mat-icon>restore</mat-icon></button>
+                      <button mat-icon-button (click)="restoreAddOn(a)" [attr.aria-label]="'Restore ' + a.name" matTooltip="Restore · استعادة"><mat-icon>restore</mat-icon></button>
                     } @else {
-                      <button mat-icon-button (click)="editAddOn(a)" [attr.aria-label]="'Edit ' + a.name"><mat-icon>edit</mat-icon></button>
-                      <button mat-icon-button (click)="deleteAddOn(a)" [attr.aria-label]="'Delete ' + a.name"><mat-icon>delete</mat-icon></button>
+                      <button mat-icon-button (click)="editAddOn(a)" [attr.aria-label]="'Edit ' + a.name" matTooltip="Edit · تعديل"><mat-icon>edit</mat-icon></button>
+                      <button mat-icon-button (click)="deleteAddOn(a)" [attr.aria-label]="'Delete ' + a.name" matTooltip="Delete · حذف"><mat-icon>delete</mat-icon></button>
                     }
                   }
                 </td>
               </tr>
             } @empty {
-              <tr><td colspan="4" class="empty">No add-ons. <span class="inline-ar">لا توجد إضافات.</span></td></tr>
+              <tr><td colspan="8" class="empty">No add-ons. Make one from its recipe. <span class="inline-ar">لا توجد إضافات. أنشئ إضافة من وصفتها.</span></td></tr>
             }
           </tbody>
         </table>
       </div>
-      @if (canChange) {
-        <button mat-button (click)="editAddOn()"><mat-icon>add</mat-icon> Add-on <span class="inline-ar">إضافة</span></button>
-      }
 
       <p class="note">
         <span class="note-ar" lang="ar" dir="rtl">رقم الصنف هو كوده في كل التقارير، وحجم منه برقم الصنف ورقم الحجم. الوصفة تُربط بالصنف أو بحجمه أو بالإضافة، وكل بيع يخصم المخزون بها. الصنف المحذوف يخرج من القائمة وتبقى وصفته ومبيعاته.</span>
@@ -479,53 +505,19 @@ export class MenuItemDialog {
   `,
   styleUrl: './costing.scss',
   styles: `
-    .sold-on { white-space: nowrap; }
-    .flag { border: 1px solid #cbd5e1; background: #fff; color: #64748b; border-radius: 999px; padding: 2px 8px; margin-inline-end: 4px; font: inherit; font-size: 12px; cursor: pointer; text-decoration: line-through; }
-    .flag.on { border-color: #16a34a; background: #f0fdf4; color: #166534; text-decoration: none; }
-    span.flag { cursor: default; display: inline-block; }
-    .search {
-      width: 240px;
-    }
-    .categories {
+    .section-head {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 6px;
-      margin-bottom: 12px;
-    }
-    .chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      padding: 2px 4px 2px 12px;
-      border-radius: 999px;
-      border: 1px solid var(--app-line);
-      background: var(--mat-sys-surface-container-lowest);
-      font: var(--mat-sys-label-large);
-    }
-    .count {
-      padding: 0 6px;
-      border-radius: 999px;
-      background: var(--mat-sys-surface-container-high);
-      font: var(--mat-sys-label-small);
-    }
-    .mini {
-      --mat-icon-button-state-layer-size: 28px;
-      width: 28px;
-      height: 28px;
-      padding: 2px;
-    }
-    .mini mat-icon {
-      font-size: 16px;
-      width: 16px;
-      height: 16px;
+      gap: 8px;
+      margin: 20px 0 8px;
     }
     .section {
-      margin: 20px 0 8px;
+      margin: 0;
       font: var(--mat-sys-title-medium);
     }
-    .narrow {
-      max-width: 640px;
+    .add-ons td.over {
+      color: #b45309;
+      font-weight: 600;
     }
     tr.voided td {
       opacity: 0.6;
@@ -537,11 +529,14 @@ export class MenuItemDialog {
 })
 export class MenuPage {
   private readonly api = inject(MenuSalesApi);
+  private readonly costing = inject(CostingApi);
   private readonly dialog = inject(MatDialog);
   private readonly notify = inject(NotifyService);
   protected readonly canChange = inject(AuthService).can(Permissions.InventoryManage);
 
   protected readonly menu = signal<Menu | null>(null);
+  // Each add-on's costing card, by its number.
+  private readonly addOnCards = signal(new Map<number, RecipeCostCard>());
   protected readonly loading = signal(true);
   protected readonly busy = signal(false);
   protected readonly error = signal<string | null>(null);
@@ -652,65 +647,103 @@ export class MenuPage {
   }
 
   protected async remove(item: MenuItem): Promise<void> {
-    if (!confirm(`Delete ${item.name} from the menu? Its recipe and its sales stay.`)) {
-      return;
+    const sure = await confirmed(this.dialog, {
+      title: `Delete ${item.name}?`, titleAr: 'حذف الصنف؟', icon: 'delete', danger: true, confirm: 'Delete · حذف',
+      message: 'It leaves the menu, the POS and the delivery app; its recipe and its sales stay, and it can be restored.',
+      messageAr: 'يخرج من المنيو ونقطة البيع وتطبيق التوصيل، وتبقى وصفته ومبيعاته، ويمكن استعادته.',
+    });
+    if (sure) {
+      await this.run(() => firstValueFrom(this.api.deleteItem(item.id)), `${item.name} is off the menu.`);
     }
-    await this.run(() => firstValueFrom(this.api.deleteItem(item.id)), `${item.name} is off the menu.`);
   }
 
   protected async restore(item: MenuItem): Promise<void> {
     await this.run(() => firstValueFrom(this.api.restoreItem(item.id)), `${item.name} is back on the menu.`);
   }
 
-  protected async addCategory(): Promise<void> {
-    const name = prompt('The new category’s name · اسم القسم')?.trim();
-    if (name) {
-      await this.run(() => firstValueFrom(this.api.addCategory(name, null)), `${name} added.`);
+  // ---- Categories: managed here and on Recipes, never the system's (the combo offers'). ----
+
+  protected system(category: MenuCategory): boolean {
+    return isSystemCategory(category);
+  }
+
+  protected async manageCategories(): Promise<void> {
+    if (await manageMenuCategories(this.dialog, 'menu')) {
+      await this.load();
     }
   }
 
-  protected async renameCategory(id: number, current: string, currentAr: string | null): Promise<void> {
-    const name = prompt('The category’s name · اسم القسم', current)?.trim();
-    if (!name) {
-      return;
+  protected async editCategory(category: MenuCategory): Promise<void> {
+    const saved = await editMenuCategory(this.dialog, this.menu()?.categories ?? [], category);
+    if (saved) {
+      this.notify.info(`${category.name} saved. · تم حفظ القسم.`);
+      await this.load();
     }
-    const nameAr = prompt('Its Arabic name · الاسم بالعربي', currentAr ?? '')?.trim() || null;
-    await this.run(() => firstValueFrom(this.api.saveCategory(id, name, nameAr, null)), `${name} saved.`);
   }
 
-  protected async deleteCategory(id: number, name: string): Promise<void> {
-    await this.run(() => firstValueFrom(this.api.deleteCategory(id)), `${name} deleted.`);
+  protected async removeCategory(category: MenuCategory): Promise<void> {
+    const after = await deleteMenuCategory(this.dialog, category, this.menu()?.categories ?? []);
+    if (after) {
+      this.notify.info(`${category.name} deleted. · تم حذف القسم.`);
+      await this.load();
+    }
+  }
+
+  // ---- Add-ons: each made from its recipe, in the Add-on dialog. ----
+
+  // Its costing card (its recipe, what a portion costs, its food cost), if it has one.
+  protected addOnCard(id: number): RecipeCostCard | undefined {
+    return this.addOnCards().get(id);
+  }
+
+  // Where it is sold, in a word: every item, its categories, how many items besides.
+  protected soldOn(addOn: MenuAddOn): string {
+    const scope = addOn.soldOn;
+    if (!scope || scope.items === 0) {
+      return 'No item yet · لا أصناف';
+    }
+    if (scope.allItems) {
+      return 'All items · كل الأصناف';
+    }
+    const others = scope.itemIds.length;
+    return [...scope.categories, ...(others ? [`${others} ${others === 1 ? 'item' : 'items'}`] : [])].join(', ');
   }
 
   protected async editAddOn(addOn?: MenuAddOn): Promise<void> {
-    const name = prompt('The add-on’s name · اسم الإضافة', addOn?.name ?? '')?.trim();
-    if (!name) {
-      return;
-    }
-    const price = Number(prompt('Its price · السعر', String(addOn?.price ?? 0)));
-    if (!Number.isFinite(price) || price < 0) {
-      this.notify.error(null, 'A price is a number, 0 or more.');
-      return;
-    }
-    await this.run(
-      () => firstValueFrom(addOn ? this.api.saveAddOn(addOn.id, name, addOn.nameAr, price, addOnFlags(addOn)) : this.api.addAddOn(name, null, price)),
-      `${name} saved.`,
+    const saved = await firstValueFrom(
+      this.dialog.open<AddOnDialog, AddOnDialogData, MenuAddOn>(AddOnDialog, { data: { addOn }, width: '860px', maxWidth: '96vw', autoFocus: 'first-tabbable' }).afterClosed(),
     );
-  }
-
-  // On sale or off for a while, on the POS, on the delivery app: one tap, the rest kept.
-  protected async flipAddOn(addOn: MenuAddOn, flag: keyof AddOnFlags): Promise<void> {
-    const flags = addOnFlags(addOn);
-    flags[flag] = !flags[flag];
-    await this.run(() => firstValueFrom(this.api.saveAddOn(addOn.id, addOn.name, addOn.nameAr, addOn.price, flags)), `${addOn.name} saved.`);
+    if (saved) {
+      this.notify.info(`${saved.name} saved, as A${saved.id}.`);
+      await this.load();
+    }
   }
 
   protected async deleteAddOn(addOn: MenuAddOn): Promise<void> {
-    await this.run(() => firstValueFrom(this.api.deleteAddOn(addOn.id)), `${addOn.name} is off the menu.`);
+    const sure = await confirmed(this.dialog, {
+      title: `Delete ${addOn.name}?`, titleAr: 'حذف الإضافة؟', icon: 'delete', danger: true, confirm: 'Delete · حذف',
+      message: 'It leaves every item it is sold on, the POS and the delivery app; its recipe and its past sales stay, and it can be restored.',
+      messageAr: 'تخرج من كل الأصناف ونقطة البيع وتطبيق التوصيل، وتبقى وصفتها ومبيعاتها، ويمكن استعادتها.',
+    });
+    if (sure) {
+      await this.run(() => firstValueFrom(this.api.deleteAddOn(addOn.id)), `${addOn.name} is off the menu.`);
+    }
   }
 
   protected async restoreAddOn(addOn: MenuAddOn): Promise<void> {
     await this.run(() => firstValueFrom(this.api.restoreAddOn(addOn.id)), `${addOn.name} is back.`);
+  }
+
+  // The menu as it is, not the template: deleted items too while they are shown.
+  protected async exportExcel(): Promise<void> {
+    this.busy.set(true);
+    try {
+      saveBlob(await firstValueFrom(this.api.exportMenu(this.showDeleted())), this.showDeleted() ? 'menu-with-deleted.xlsx' : 'menu.xlsx');
+    } catch (error) {
+      this.notify.error(error, 'The menu could not be exported.');
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   protected async template(): Promise<void> {
@@ -754,6 +787,7 @@ export class MenuPage {
     try {
       this.menu.set(await firstValueFrom(this.api.menuSummary()));
       this.error.set(null);
+      void this.loadAddOnCosts();
       if (!this.result()) {
         // How many are deleted, for the toggle, before any page is asked for.
         const deleted = await firstValueFrom(this.api.menuItems({ deleted: true, pageSize: 1 }));
@@ -766,6 +800,16 @@ export class MenuPage {
     }
     if (this.view() !== 'directory') {
       this.reloadPage();
+    }
+  }
+
+  // The add-ons' costs, by their recipes: shown as a dash until they come, or if they cannot.
+  private async loadAddOnCosts(): Promise<void> {
+    try {
+      const cards = await firstValueFrom(this.costing.menu(true));
+      this.addOnCards.set(new Map(cards.filter((c) => c.targetKind === 'AddOn' && c.catalogItemId !== null).map((c) => [c.catalogItemId!, c])));
+    } catch {
+      this.addOnCards.set(new Map());
     }
   }
 

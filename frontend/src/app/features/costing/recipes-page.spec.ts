@@ -6,11 +6,13 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { CostingApi, ApprovalRequest, RecipeCategory, RecipeCostCard, WhereUsedReport } from '../../core/costing/costing.api';
 import { IntelligenceApi } from '../../core/costing/intelligence.api';
+import { MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { NotifyService } from '../../core/ui/notify.service';
 import { AddToMenuDialog } from './add-to-menu-dialog';
 import { DeleteRequestDialog } from './approvals';
 import { BulkSwapDialog } from './bulk-swap-dialog';
 import { periodDays } from './period-bar';
+import { MenuCategoryDeleteDialog, MenuCategoryFormDialog } from './menu-categories';
 import { RecipesPage } from './recipes-page';
 import { SheetImportData, SheetImportDialog } from './sheet-import-dialog';
 
@@ -99,6 +101,12 @@ describe('the recipes', () => {
   // The delete dialog, answered with a reason.
   const open = vi.fn();
   const notify = { info: vi.fn(), error: vi.fn() };
+  // The menu's categories: the cards' names in Arabic, and what Manage categories works on.
+  const menuCategories = [
+    { id: 1, name: 'Mains', nameAr: 'الأطباق الرئيسية', displayOrder: 1, items: 2 },
+    { id: 9, name: 'Combos & offers', nameAr: null, displayOrder: 9, items: 0 },
+  ];
+  const menuSales = { menuSummary: vi.fn(() => of({ categories: menuCategories, items: [], addOns: [] })) };
 
   // A manager approves deletions; anyone else (an accountant) asks for them. Whoever works the
   // menu (its tab, and changing stock records) puts a recipe on it.
@@ -115,6 +123,7 @@ describe('the recipes', () => {
           },
         },
         { provide: IntelligenceApi, useValue: { burdenedCosts } },
+        { provide: MenuSalesApi, useValue: menuSales },
         { provide: NotifyService, useValue: notify },
         { provide: MatDialog, useValue: { open } },
         {
@@ -364,6 +373,7 @@ describe('the recipes', () => {
           provideRouter([]),
           { provide: CostingApi, useValue: { recipes, menu: () => of(menu), deleteRecipe, restoreRecipe, recipeCategories: () => of([mains, sauces]), materials } },
           { provide: IntelligenceApi, useValue: { burdenedCosts } },
+          { provide: MenuSalesApi, useValue: menuSales },
           { provide: NotifyService, useValue: notify },
         ],
       });
@@ -527,6 +537,34 @@ describe('the recipes', () => {
     expect(page['shown']().every((c: { isStandalone: boolean }) => c.isStandalone)).toBe(true);
     (el.querySelector('.toolbar .back') as HTMLButtonElement).click();
     expect(rows()).toEqual([]);
+  });
+
+  it('manages the menu categories from its cards and its toolbar, never the system cards', async () => {
+    recipes.mockReturnValue(of([burger, trial, garlicDip, unsorted, old]));
+    const { el, page } = await render({ directory: true });
+    const manage = [...el.querySelectorAll<HTMLButtonElement>('.toolbar button')].find((b) => text(b).includes('Manage categories'))!;
+    expect(manage).toBeTruthy();
+
+    // The Mains card is the menu's Mains: its Arabic name, an edit and a delete; Standalone has none.
+    const mains = [...el.querySelectorAll('.dir-cell')].find((c) => text(c).startsWith('Mains'))!;
+    expect(text(mains.querySelector('.ar-name')!)).toBe('الأطباق الرئيسية');
+    expect([...mains.querySelectorAll('.dir-actions button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Edit Mains', 'Delete Mains']);
+    const standalone = [...el.querySelectorAll('.dir-cell')].find((c) => text(c).startsWith('Standalone'))!;
+    expect(standalone.querySelector('.dir-actions')).toBeNull();
+
+    // Edit and delete open the category's own dialogs, with every category to move into.
+    open.mockReturnValue({ afterClosed: () => of(undefined) });
+    (mains.querySelectorAll('.dir-actions button')[1] as HTMLButtonElement).click();
+    expect(open).toHaveBeenLastCalledWith(MenuCategoryDeleteDialog, expect.objectContaining({ data: { category: menuCategories[0], categories: menuCategories } }));
+    await page['editCategory'](menuCategories[0]);
+    expect(open).toHaveBeenLastCalledWith(MenuCategoryFormDialog, expect.objectContaining({ data: { category: menuCategories[0], nextOrder: 10 } }));
+  });
+
+  it('offers no category management to whoever may not change the menu', async () => {
+    recipes.mockReturnValue(of([burger, trial]));
+    const { el } = await render({ directory: true, canManage: false });
+    expect([...el.querySelectorAll('.toolbar button')].map(text).some((t) => t.includes('Manage categories'))).toBe(false);
+    expect(el.querySelector('.dir-actions')).toBeNull();
   });
 
   it('shows a long list 25 at a time', async () => {

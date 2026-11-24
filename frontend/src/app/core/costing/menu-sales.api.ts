@@ -53,7 +53,43 @@ export interface MenuAddOn {
   isAvailable?: boolean;
   availableInPos?: boolean;
   availableInDelivery?: boolean;
+  // The items it is offered with (what the POS and the delivery app read).
+  soldOn?: AddOnScope | null;
 }
+
+// Where an add-on is offered: every item (allItems), the categories whose every item has it, and
+// the items besides those; items: how many in all.
+export interface AddOnScope {
+  allItems: boolean;
+  categoryIds: number[];
+  categories: string[];
+  itemIds: number[];
+  items: number;
+}
+
+// An add-on as the Add-on dialog saves it: its recipe (none: null) and where it is sold set with it.
+export interface AddOnInput extends AddOnFlags {
+  name: string;
+  nameAr: string | null;
+  price: number;
+  recipe?: { recipeId: string | null };
+  soldOn?: { allItems: boolean; categoryIds: number[]; itemIds: number[] };
+}
+
+// What deleting a category would move: its items, deleted ones, and the recipes they sell by. A
+// system category (the combo offers') is not deleted while it holds them.
+export interface MenuCategoryUsage {
+  id: number;
+  name: string;
+  nameAr: string | null;
+  items: number;
+  deletedItems: number;
+  recipes: number;
+  isSystem: boolean;
+}
+
+// The combo offers' category, kept by Recipes → Combos & offers.
+export const CombosCategory = 'Combos & offers';
 
 // An add-on offered now or off for a while, and where: the POS, the delivery app.
 export interface AddOnFlags {
@@ -313,16 +349,21 @@ export class MenuSalesApi {
     return this.http.get<MenuItemsPage>('/api/menu/items', { params });
   }
 
-  addCategory(name: string, nameAr: string | null): Observable<Menu> {
-    return this.http.post<Menu>('/api/menu/categories', { name, nameAr });
+  addCategory(name: string, nameAr: string | null, displayOrder: number | null = null): Observable<Menu> {
+    return this.http.post<Menu>('/api/menu/categories', { name, nameAr, displayOrder });
   }
 
   saveCategory(id: number, name: string, nameAr: string | null, displayOrder: number | null): Observable<Menu> {
     return this.http.put<Menu>(`/api/menu/categories/${id}`, { name, nameAr, displayOrder });
   }
 
-  deleteCategory(id: number): Observable<Menu> {
-    return this.http.delete<Menu>(`/api/menu/categories/${id}`);
+  categoryUsage(id: number): Observable<MenuCategoryUsage> {
+    return this.http.get<MenuCategoryUsage>(`/api/menu/categories/${id}/usage`);
+  }
+
+  // moveTo: where its items (and so their recipes) go; required while it holds any.
+  deleteCategory(id: number, moveTo: number | null = null): Observable<Menu> {
+    return this.http.delete<Menu>(`/api/menu/categories/${id}`, moveTo ? { params: { moveTo } } : {});
   }
 
   addItem(item: MenuItemInput): Observable<MenuItem> {
@@ -341,12 +382,9 @@ export class MenuSalesApi {
     return this.http.post<MenuItem>(`/api/menu/items/${id}/restore`, {});
   }
 
-  addAddOn(name: string, nameAr: string | null, price: number, flags: AddOnFlags = addOnFlags()): Observable<MenuAddOn> {
-    return this.http.post<MenuAddOn>('/api/menu/add-ons', { name, nameAr, price, ...flags });
-  }
-
-  saveAddOn(id: number, name: string, nameAr: string | null, price: number, flags: AddOnFlags = addOnFlags()): Observable<MenuAddOn> {
-    return this.http.put<MenuAddOn>(`/api/menu/add-ons/${id}`, { name, nameAr, price, ...flags });
+  // From the Add-on dialog: added without an id, changed with one; its recipe and where it is sold with it.
+  writeAddOn(id: number | null, input: AddOnInput): Observable<MenuAddOn> {
+    return id ? this.http.put<MenuAddOn>(`/api/menu/add-ons/${id}`, input) : this.http.post<MenuAddOn>('/api/menu/add-ons', input);
   }
 
   deleteAddOn(id: number): Observable<MenuAddOn> {
@@ -363,6 +401,11 @@ export class MenuSalesApi {
 
   menuTemplate(): Observable<Blob> {
     return this.http.get('/api/menu/template', { responseType: 'blob' });
+  }
+
+  // The menu as it is (not the blank template), costs and add-ons with it; deleted: those too.
+  exportMenu(deleted = false): Observable<Blob> {
+    return this.http.get('/api/menu/export', { params: deleted ? { deleted } : {}, responseType: 'blob' });
   }
 
   importMenu(file: File): Observable<MenuImportResult> {

@@ -42,7 +42,7 @@ public class MenuSalesFlowTests
 
         // A category with items in it stays; renamed, its items go with it.
         var pizzaCategory = menu.Categories.Single(c => c.Name == "Pizza");
-        Assert.Contains("move them to another category first", (await Assert.ThrowsAsync<DomainException>(() =>
+        Assert.Contains("choose the category they move to", (await Assert.ThrowsAsync<DomainException>(() =>
             _costing.Send(new DeleteMenuCategoryCommand(pizzaCategory.Id)))).Message);
         menu = await _costing.Send(new SaveMenuCategoryCommand(pizzaCategory.Id, "Pizzas", null, null));
         Assert.Equal("Pizzas", menu.Items.Single(i => i.Id == 6101).Category);

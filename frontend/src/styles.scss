@@ -449,3 +449,43 @@ table.grid {
     display: none !important;
   }
 }
+
+// A directory card that can be edited or deleted (a category the user made, on Menu and Recipes):
+// the card opens the category, its two quiet buttons sit at its foot. System cards have none.
+.dir-cell {
+  position: relative;
+  display: grid;
+
+  > .dir-card {
+    height: 100%;
+    width: 100%;
+  }
+  > .dir-card .count {
+    padding-inline-end: 72px;
+  }
+}
+.dir-actions {
+  position: absolute;
+  inset-block-end: 6px;
+  inset-inline-end: 6px;
+  display: flex;
+  gap: 2px;
+  opacity: 0.6;
+  transition: opacity 120ms;
+
+  .mat-mdc-icon-button {
+    --mat-icon-button-state-layer-size: 32px;
+    width: 32px;
+    height: 32px;
+    padding: 4px;
+  }
+  mat-icon {
+    font-size: 18px;
+    width: 18px;
+    height: 18px;
+  }
+}
+.dir-cell:hover .dir-actions,
+.dir-cell:focus-within .dir-actions {
+  opacity: 1;
+}

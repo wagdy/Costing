@@ -21,7 +21,7 @@ namespace Costing.Api.Controllers;
 [ApiController]
 [Route("api/menu")]
 [Authorize(Policy = Permissions.InventoryView)]
-public sealed class MenuController(ISender sender) : ControllerBase
+public sealed class MenuController(ISender sender, Costing.Infrastructure.Reports.MenuExportService export) : ControllerBase
 {
     private const int MaxImportBytes = 5 * 1024 * 1024;
 
@@ -38,23 +38,31 @@ public sealed class MenuController(ISender sender) : ControllerBase
         [FromQuery] int? page, [FromQuery] int? pageSize, CancellationToken cancellationToken) =>
         sender.Send(new GetMenuItemsPageQuery(category, search, deleted, sort, descending, page, pageSize), cancellationToken);
 
+    // Categories are managed from Menu and from Recipes (whose cards are the menu's categories).
     [HttpPost("categories")]
-    [CostingTab(CostingTabs.Menu)]
+    [CostingTab(CostingTabs.Menu | CostingTabs.Recipes)]
     [Authorize(Policy = Permissions.InventoryManage)]
     public Task<MenuDto> AddCategory(MenuCategoryRequest request, CancellationToken cancellationToken) =>
         sender.Send(new SaveMenuCategoryCommand(null, request.Name, request.NameAr, request.DisplayOrder), cancellationToken);
 
     [HttpPut("categories/{categoryId:int}")]
-    [CostingTab(CostingTabs.Menu)]
+    [CostingTab(CostingTabs.Menu | CostingTabs.Recipes)]
     [Authorize(Policy = Permissions.InventoryManage)]
     public Task<MenuDto> UpdateCategory(int categoryId, MenuCategoryRequest request, CancellationToken cancellationToken) =>
         sender.Send(new SaveMenuCategoryCommand(categoryId, request.Name, request.NameAr, request.DisplayOrder), cancellationToken);
 
+    // What deleting it would move: its items (and deleted ones) and the recipes they sell by.
+    [HttpGet("categories/{categoryId:int}/usage")]
+    [CostingTab(CostingTabs.Menu | CostingTabs.Recipes)]
+    public Task<MenuCategoryUsage> CategoryUsage(int categoryId, CancellationToken cancellationToken) =>
+        sender.Send(new GetMenuCategoryUsageQuery(categoryId), cancellationToken);
+
+    // moveTo: the category its items (and so their recipes) go to; required while it holds any.
     [HttpDelete("categories/{categoryId:int}")]
-    [CostingTab(CostingTabs.Menu)]
+    [CostingTab(CostingTabs.Menu | CostingTabs.Recipes)]
     [Authorize(Policy = Permissions.InventoryManage)]
-    public Task<MenuDto> DeleteCategory(int categoryId, CancellationToken cancellationToken) =>
-        sender.Send(new DeleteMenuCategoryCommand(categoryId), cancellationToken);
+    public Task<MenuDto> DeleteCategory(int categoryId, [FromQuery] int? moveTo, CancellationToken cancellationToken) =>
+        sender.Send(new DeleteMenuCategoryCommand(categoryId, moveTo), cancellationToken);
 
     // A new item: Number, or the next one after the highest.
     [HttpPost("items")]
@@ -117,6 +125,13 @@ public sealed class MenuController(ISender sender) : ControllerBase
     [CostingTab(CostingTabs.Menu)]
     public IActionResult Template() => File(MenuWorkbook.Build(), SheetFiles.ContentType, MenuWorkbook.FileName);
 
+    // The menu as it is (not the blank template): items, sizes, prices, recipes, costs, add-ons.
+    // deleted: the deleted items and add-ons too.
+    [HttpGet("export")]
+    [CostingTab(CostingTabs.Menu)]
+    public async Task<IActionResult> Export([FromQuery] bool deleted, CancellationToken cancellationToken) =>
+        File(await export.BuildAsync(deleted, cancellationToken), ReportWorkbook.ContentType, Costing.Infrastructure.Reports.MenuExportService.FileName);
+
     [HttpPost("import")]
     [CostingTab(CostingTabs.Menu)]
     [Authorize(Policy = Permissions.InventoryManage)]
@@ -142,9 +157,11 @@ public sealed record MenuItemRequest(
             AddOnsRequired, AddOnsSingleChoice);
 }
 
-public sealed record AddOnRequest(string Name, string? NameAr, decimal Price, bool IsAvailable = true, bool AvailableInPos = true, bool AvailableInDelivery = true)
+// Recipe and SoldOn: set when given (the add-on dialog), as they are when not (a flag flipped).
+public sealed record AddOnRequest(string Name, string? NameAr, decimal Price, bool IsAvailable = true, bool AvailableInPos = true, bool AvailableInDelivery = true,
+    AddOnRecipeChoice? Recipe = null, AddOnScopeInput? SoldOn = null)
 {
-    public SaveAddOnCommand Command(int? id) => new(id, Name, NameAr, Price, IsAvailable, AvailableInPos, AvailableInDelivery);
+    public SaveAddOnCommand Command(int? id) => new(id, Name, NameAr, Price, IsAvailable, AvailableInPos, AvailableInDelivery, Recipe, SoldOn);
 }
 
 public sealed record AddRecipesToMenuRequest(IReadOnlyList<RecipeToMenu>? Recipes);

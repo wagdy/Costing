@@ -30,6 +30,8 @@ public static class ReportWorkbook
     public const string Money = "#,##0.00";
     public const string Quantity = "#,##0.###";
     public const string Percent = "0.0\"%\"";
+    // A share written as one (0.325), shown as Excel's own percentage (32.5%).
+    public const string Share = "0.0%";
     public const string Date = "d mmm yyyy";
 
     public static Stream Build(IReadOnlyList<ReportSheet> sheets)

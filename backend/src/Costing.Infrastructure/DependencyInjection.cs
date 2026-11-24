@@ -125,6 +125,7 @@ public static class DependencyInjection
         // The cost reports and the treasury.
         services.AddScoped<SalesLedger>();
         services.AddScoped<CostingService>();
+        services.AddScoped<MenuExportService>();
         services.AddScoped<VarianceService>();
         services.AddScoped<FixedAssetService>();
         services.AddScoped<KpiService>();

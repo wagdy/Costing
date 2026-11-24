@@ -159,6 +159,8 @@ public sealed class TestCosting
     private sealed class NoUnitOfWork : IUnitOfWork
     {
         public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromResult(1);
+
+        public Task InTransactionAsync(Func<Task> work, CancellationToken cancellationToken = default) => work();
     }
 }
 

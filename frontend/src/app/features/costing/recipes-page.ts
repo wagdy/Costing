@@ -16,6 +16,7 @@ import { Permissions } from '../../core/auth/permissions';
 import { CostStatus, CostingApi, ApprovalRequest, MaterialCost, RecipeCategory, RecipeCostCard, statusLabels } from '../../core/costing/costing.api';
 import { CostingAccess } from '../../core/costing/costing-tabs';
 import { IntelligenceApi } from '../../core/costing/intelligence.api';
+import { MenuCategory, MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -35,6 +36,7 @@ import { Pager, PageSize, pageOf } from '../shared/pager';
 import { debounced } from '../shared/debounced';
 import { SortControl } from '../shared/sort-control';
 import { InfoTip } from './info-tip';
+import { deleteMenuCategory, editMenuCategory, isSystemCategory, manageMenuCategories } from './menu-categories';
 
 // What the table shows: the recipes (all, on the menu, off it), the menu items still without
 // one, or the deleted ones.
@@ -154,6 +156,12 @@ const recipeSorts: SortOption<RecipeSort>[] = [
         </a>
       }
       <span class="spacer"></span>
+      @if (canManageCategories()) {
+        <button mat-stroked-button type="button" class="manage" (click)="manageCategories()"
+          matTooltip="The menu's categories, the cards below: add, rename, delete">
+          <mat-icon>category</mat-icon> Manage categories <span class="inline-ar">إدارة الأقسام</span>
+        </button>
+      }
       @if (canSwap()) {
         <button mat-stroked-button class="swap" (click)="bulkSwap()" [disabled]="busy()"
           matTooltip="Replace one item with another in every recipe that uses it, at once">
@@ -205,13 +213,26 @@ const recipeSorts: SortOption<RecipeSort>[] = [
           <span class="count">{{ counts().recipes }} recipes, 25 a page</span>
         </button>
         @for (g of groups(); track g.key) {
-          <button type="button" class="dir-card" (click)="openGroup(g.key)" [attr.aria-label]="g.label + ', ' + g.count + ' recipes'">
-            <strong>{{ g.label }}</strong>
-            @if (g.labelAr) {
-              <span class="ar-name" dir="rtl">{{ g.labelAr }}</span>
+          <div class="dir-cell">
+            <button type="button" class="dir-card" (click)="openGroup(g.key)" [attr.aria-label]="g.label + ', ' + g.count + ' recipes'">
+              <strong>{{ g.label }}</strong>
+              @if (g.labelAr) {
+                <span class="ar-name" dir="rtl">{{ g.labelAr }}</span>
+              }
+              <span class="count">{{ g.count }} {{ g.count === 1 ? 'recipe' : 'recipes' }} · {{ g.count }} وصفة</span>
+            </button>
+            <!-- A menu category's card: edited or deleted here as on Menu; Add-ons and Standalone are the system's. -->
+            @if (g.category && canManageCategories() && !system(g.category)) {
+              <span class="dir-actions">
+                <button mat-icon-button type="button" (click)="editCategory(g.category)" [attr.aria-label]="'Edit ' + g.label" matTooltip="Edit · تعديل">
+                  <mat-icon>edit</mat-icon>
+                </button>
+                <button mat-icon-button type="button" (click)="removeCategory(g.category)" [attr.aria-label]="'Delete ' + g.label" matTooltip="Delete · حذف">
+                  <mat-icon>delete</mat-icon>
+                </button>
+              </span>
             }
-            <span class="count">{{ g.count }} {{ g.count === 1 ? 'recipe' : 'recipes' }} · {{ g.count }} وصفة</span>
-          </button>
+          </div>
         }
         <a class="dir-card" routerLink="/costing/recipes/prep">
           <strong>Prep sub-recipes</strong>
@@ -503,6 +524,7 @@ export class RecipesPage {
   private readonly access = inject(CostingAccess);
   private readonly auth = inject(AuthService);
   private readonly intelligence = inject(IntelligenceApi);
+  private readonly menuApi = inject(MenuSalesApi);
 
   protected readonly statusLabels = statusLabels;
   protected readonly statuses = Object.keys(statusLabels).filter((s) => s !== 'NoRecipe') as CostStatus[];
@@ -510,6 +532,8 @@ export class RecipesPage {
   // Every recipe, the deleted ones too; and every menu item by the recipe it sells by.
   protected readonly recipes = signal<RecipeCostCard[]>([]);
   protected readonly menu = signal<RecipeCostCard[]>([]);
+  // The menu's categories: the cards the recipes are grouped in.
+  protected readonly menuCategories = signal<MenuCategory[]>([]);
   protected readonly loading = signal(true);
   protected readonly saving = signal(false);
   // An export being written.
@@ -611,15 +635,18 @@ export class RecipesPage {
       const key = RecipesPage.groupOf(c);
       byCategory.set(key, (byCategory.get(key) ?? 0) + 1);
     }
+    // Each menu category's card is that category (managed from here as from Menu), in the menu's order.
+    const byName = new Map(this.menuCategories().map((c) => [c.name.toLowerCase(), c]));
     const menuGroups = [...byCategory.entries()]
       .filter(([key]) => key.startsWith('menu:'))
-      .map(([key, count]) => ({ key, label: key.slice(5), labelAr: null as string | null, count }))
-      .sort((a, b) => a.label.localeCompare(b.label));
-    return [
-      ...menuGroups,
-      ...(byCategory.get('addons') ? [{ key: 'addons', label: 'Add-ons', labelAr: 'الإضافات', count: byCategory.get('addons')! }] : []),
-      ...(byCategory.get('standalone') ? [{ key: 'standalone', label: 'Standalone / off-menu', labelAr: 'مستقلة', count: byCategory.get('standalone')! }] : []),
-    ];
+      .map(([key, count]) => {
+        const category = byName.get(key.slice(5).toLowerCase());
+        return { key, label: key.slice(5), labelAr: category?.nameAr ?? null, count, category };
+      })
+      .sort((a, b) => (a.category?.displayOrder ?? 1e9) - (b.category?.displayOrder ?? 1e9) || a.label.localeCompare(b.label));
+    const system = (key: string, label: string, labelAr: string) =>
+      byCategory.get(key) ? [{ key, label, labelAr: labelAr as string | null, count: byCategory.get(key)!, category: undefined as MenuCategory | undefined }] : [];
+    return [...menuGroups, ...system('addons', 'Add-ons', 'الإضافات'), ...system('standalone', 'Standalone / off-menu', 'مستقلة')];
   });
   protected readonly showDirectory = computed(
     () => !this.group() && !this.searchTerm().trim() && this.view() === 'active' && !this.status() && !this.activeAdvanced(),
@@ -678,6 +705,8 @@ export class RecipesPage {
     this.menu().filter((c) => !c.hasRecipe && smartMatch(this.searchTerm(), c.itemCode, c.linkedTo, c.recipe, c.recipeAr, c.category)),
   );
 
+  // Whoever changes the menu and recipes manages the menu's categories, here as on Menu.
+  protected readonly canManageCategories = computed(() => this.auth.can(Permissions.InventoryManage));
   // Whoever writes recipes swaps an item out of them all at once.
   protected readonly canSwap = computed(() => this.auth.can(Permissions.InventoryManage));
   // Whoever works the menu puts a recipe on it.
@@ -957,8 +986,42 @@ export class RecipesPage {
     }
   }
 
+  protected system(category: MenuCategory): boolean {
+    return isSystemCategory(category);
+  }
+
+  protected async manageCategories(): Promise<void> {
+    if (await manageMenuCategories(this.dialog, 'recipes')) {
+      await this.load();
+    }
+  }
+
+  protected async editCategory(category: MenuCategory): Promise<void> {
+    if (await editMenuCategory(this.dialog, this.menuCategories(), category)) {
+      this.notify.info(`${category.name} saved. · تم حفظ القسم.`);
+      await this.load();
+    }
+  }
+
+  protected async removeCategory(category: MenuCategory): Promise<void> {
+    if (await deleteMenuCategory(this.dialog, category, this.menuCategories())) {
+      this.notify.info(`${category.name} deleted; its items and recipes moved with them. · تم حذف القسم.`);
+      await this.load();
+    }
+  }
+
+  // The menu's categories, for the cards' names and actions: without them, the cards as they were.
+  private async loadMenuCategories(): Promise<void> {
+    try {
+      this.menuCategories.set((await firstValueFrom(this.menuApi.menuSummary())).categories);
+    } catch {
+      this.menuCategories.set([]);
+    }
+  }
+
   private async load(): Promise<void> {
     void this.approvals.refresh();
+    void this.loadMenuCategories();
     try {
       const [recipes, menu, categories] = await Promise.all([
         firstValueFrom(this.api.recipes(true, true)),
