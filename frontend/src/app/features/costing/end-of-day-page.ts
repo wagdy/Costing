@@ -37,6 +37,7 @@ import { errorMessage } from '../../core/http/error-message';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Company } from '../../core/settings/company';
+import { DatePick } from '../shared/date-pick';
 import { ItemPicker, PickItem } from '../shared/item-picker';
 import { Approvals } from './approvals';
 import { EodPayoutForm } from './end-of-day-payouts';
@@ -621,7 +622,7 @@ export class EndOfDaySummaryDialog {
 // Everything is kept as it is typed: an entry once added, the sales a moment after.
 @Component({
   selector: 'app-end-of-day-page',
-  imports: [DatePipe, EodInvoiceForm, EodPayoutForm, FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatProgressBarModule, MoneyPipe,
+  imports: [DatePick, DatePipe, EodInvoiceForm, EodPayoutForm, FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatProgressBarModule, MoneyPipe,
     PhotoThumb, RouterLink, TextFieldModule],
   template: `
     <header class="head">
@@ -1133,10 +1134,9 @@ export class EndOfDaySummaryDialog {
         <div class="lookup-bar">
           <button mat-stroked-button type="button" [class.on]="lookupDate() === today()" (click)="lookUp(today())">Today · اليوم</button>
           <button mat-stroked-button type="button" [class.on]="lookupDate() === yesterday()" (click)="lookUp(yesterday())">Yesterday · أمس</button>
-          <mat-form-field subscriptSizing="dynamic" class="lookup-date">
-            <mat-label>Date · التاريخ</mat-label>
-            <input matInput type="date" [ngModel]="lookupDate()" (ngModelChange)="lookUp($event)" [max]="today()" aria-label="Closing date to open" />
-          </mat-form-field>
+          <!-- The same in every browser: the day before and after, and a calendar (never the browser's own date field). -->
+          <app-date-pick label="Closing date to open · تاريخ التقفيل" [value]="lookupDate()" [max]="today()" [mark]="lookupMark"
+            [legend]="lookupLegend()" (valueChange)="lookUp($event)" />
         </div>
         @if (lookupLoading()) {
           <mat-progress-bar mode="indeterminate" />
@@ -1145,6 +1145,22 @@ export class EndOfDaySummaryDialog {
         } @else if (lookedUp() === null) {
           <p class="muted empty" role="status">No closing recorded for {{ lookupDate() | date: 'EEE d MMM y' }} · لا يوجد تقفيل مسجل لهذا التاريخ</p>
         } @else if (lookedUp(); as h) {
+          <!-- What the closing is at a glance: a draft, submitted (confirmed), or a closed (off) day. -->
+          <p class="lookup-status" role="status">
+            <strong>{{ h.date | date: 'EEE d MMM y' }}</strong>
+            @if (h.isClosedDay) {
+              <span class="tag closed-day">Closed day · يوم إغلاق</span>
+            } @else {
+              <span class="tag" [class.ok]="h.status === 'Submitted'" [class.warn]="h.status === 'Draft'">
+                {{ statusLabels[h.status].en }} · {{ statusLabels[h.status].ar }}
+              </span>
+            }
+            @if (h.status === 'Submitted' && h.submittedBy) {
+              <span class="muted small">by {{ h.submittedBy }}{{ h.submittedAtUtc ? ', ' + (h.submittedAtUtc | date: 'd MMM, HH:mm') : '' }}</span>
+            } @else if (h.status === 'Draft') {
+              <span class="muted small">Not submitted yet · لم يُرسل بعد</span>
+            }
+          </p>
           <div class="table-wrap">
             <table class="grid">
               <thead>
@@ -1697,8 +1713,12 @@ export class EndOfDaySummaryDialog {
         color: var(--mat-sys-on-primary-container);
       }
     }
-    .lookup-date {
-      width: 190px;
+    .lookup-status {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 10px;
+      margin: 4px 0 8px;
     }
     .lookup .empty {
       margin: 8px 0;
@@ -1767,6 +1787,22 @@ export class EndOfDayPage {
   protected readonly lookupLoading = signal(false);
   protected readonly lookupError = signal<string | null>(null);
   protected readonly yesterday = computed(() => addDays(this.today(), -1));
+  // The calendar's marks, from what the page knows already (nothing fetched for them): the days after
+  // the last one closed, up to today, not closed yet (days close in order); the last one closed.
+  protected readonly lookupMark = (iso: string): string | null => {
+    const last = this.sequence()?.lastClosedDate;
+    if (!last) return null;
+    if (iso === last) return 'date-mark-done';
+    return iso > last && iso <= this.today() ? 'date-mark-open' : null;
+  };
+  protected readonly lookupLegend = computed(() =>
+    this.sequence()?.lastClosedDate
+      ? [
+          { mark: 'date-mark-open', text: 'Not closed yet · لم يُقفل بعد' },
+          { mark: 'date-mark-done', text: 'Last closed · آخر تقفيل' },
+        ]
+      : [],
+  );
   // The days in their order: the next to close, and what undoing the last one would reverse.
   protected readonly sequence = signal<EndOfDaySequence | null>(null);
   // What the day was handed in with to look at, as the answer to handing it in said.

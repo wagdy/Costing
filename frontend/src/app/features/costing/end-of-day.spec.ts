@@ -199,6 +199,61 @@ describe('the end of the day', () => {
     await vi.waitFor(() => expect(api.day).toHaveBeenLastCalledWith('2026-11-01'));
   });
 
+  it('picks the closing date the same way everywhere: Today, Yesterday, a day back or on, or a day on the calendar, and says what the closing is', async () => {
+    api.sequence.mockReturnValue(of(sequence({ lastClosedDate: '2026-11-01', nextExpectedDate: '2026-11-02' })));
+    const { fixture, el } = await render();
+    const settle = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const lookup = () => el.querySelector('section.lookup')!;
+    const status = () => [...lookup().querySelector('.lookup-status')!.children].map(text);
+    const button = (label: string) => [...lookup().querySelectorAll<HTMLButtonElement>('button')].find((b) => text(b).includes(label) || b.getAttribute('aria-label')?.startsWith(label))!;
+    // No browser date field: the day shown in one format, on a button that opens a calendar.
+    expect(lookup().querySelector('input[type="date"]')).toBeNull();
+    expect(text(lookup().querySelector('app-date-pick .field')!)).toContain('Pick a date');
+
+    // Today: a draft, said so.
+    api.days.mockReturnValue(of([day({ date: '2026-11-04', status: 'Draft' })]));
+    button('Today').click();
+    await settle();
+    expect(api.days).toHaveBeenLastCalledWith('2026-11-04', '2026-11-04');
+    expect(status()).toEqual(['Wed 4 Nov 2026', 'Draft · مسودة', 'Not submitted yet · لم يُرسل بعد']);
+    expect(button('Next day').disabled).toBe(true);
+
+    // A day back: yesterday, none recorded.
+    api.days.mockReturnValue(of([]));
+    button('Previous day').click();
+    await settle();
+    expect(api.days).toHaveBeenLastCalledWith('2026-11-03', '2026-11-03');
+    expect(text(lookup().querySelector('[role=status]')!)).toBe('No closing recorded for Tue 3 Nov 2026 · لا يوجد تقفيل مسجل لهذا التاريخ');
+    expect(text(lookup().querySelector('app-date-pick .field')!)).toContain('Tue 3 Nov 2026');
+    expect(button('Next day').disabled).toBe(false);
+
+    // On the calendar: the days not closed yet marked, the last closed too; 1 Nov tapped, submitted.
+    button('Closing date to open').click();
+    await settle();
+    const cell = (n: number) => [...document.querySelectorAll<HTMLElement>('.date-pop .mat-calendar-body-cell')].find((c) => text(c) === String(n))!;
+    expect(cell(1).classList).toContain('date-mark-done');
+    expect([2, 3, 4].map((n) => cell(n).classList.contains('date-mark-open'))).toEqual([true, true, true]);
+    expect(cell(5).classList).toContain('mat-calendar-body-disabled');
+    api.days.mockReturnValue(of([day({ date: '2026-11-01', status: 'Submitted', submittedBy: 'Mona', submittedAtUtc: '2026-11-01T22:10:00Z' })]));
+    cell(1).click();
+    await settle();
+    expect(api.days).toHaveBeenLastCalledWith('2026-11-01', '2026-11-01');
+    expect(document.querySelector('.date-pop')).toBeNull();
+    expect(status().slice(0, 2)).toEqual(['Sun 1 Nov 2026', 'Submitted · تم الإرسال']);
+    expect(status()[2]).toMatch(/^by Mona, 1|2 Nov/);
+
+    // A closed (off) day: said so.
+    api.days.mockReturnValue(of([day({ date: '2026-10-31', status: 'Submitted', isClosedDay: true })]));
+    button('Previous day').click();
+    await settle();
+    expect(text(lookup().querySelector('.lookup-status .tag')!)).toBe('Closed day · يوم إغلاق');
+    document.querySelectorAll('.cdk-overlay-container').forEach((c) => (c.innerHTML = ''));
+  });
+
   it('opens on the business day with its three sections, each invoice with its photo, and each section counted and added up', async () => {
     api.day.mockReturnValue(of(day({ invoices: threeInvoices })));
     const { el } = await render();

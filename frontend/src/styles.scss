@@ -489,3 +489,23 @@ table.grid {
 .dir-cell:focus-within .dir-actions {
   opacity: 1;
 }
+
+// The calendar of app-date-pick: a day marked (a closing not recorded yet, the last one recorded) by
+// a dot under its number, so a missing day shows at a glance.
+.date-pop .mat-calendar-body-cell.date-mark-open .mat-calendar-body-cell-content::after,
+.date-pop .mat-calendar-body-cell.date-mark-done .mat-calendar-body-cell-content::after {
+  content: '';
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+}
+.date-pop .mat-calendar-body-cell.date-mark-open .mat-calendar-body-cell-content::after {
+  background: #f59e0b;
+}
+.date-pop .mat-calendar-body-cell.date-mark-done .mat-calendar-body-cell-content::after {
+  background: #16a34a;
+}
