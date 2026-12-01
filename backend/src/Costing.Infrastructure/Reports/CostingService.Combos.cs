@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Costing.Application.Menu;
 using Costing.Domain.Menu;
 using Costing.Domain.Recipes;
 
@@ -37,9 +38,31 @@ public sealed record ComboOfferDto(
 // NextCode: the menu number a new combo starts with, after the highest on the menu.
 public sealed record ComboOffersReport(int NextCode, decimal FoodCostTargetPercent, IReadOnlyList<ComboOfferDto> Combos);
 
-public sealed partial class CostingService
+public sealed partial class CostingService : IComboPrices
 {
     public const int FirstMenuNumber = 1001;
+
+    // A combo's dishes at their own prices together, as its row here shows them: what a single-item
+    // offer must sell below (SaveComboOfferCommand).
+    public async Task<decimal?> OriginalPriceAsync(IReadOnlyList<ComboPart> parts, CancellationToken cancellationToken) =>
+        OriginalOf(parts, await LoadMenuAsync(cancellationToken));
+
+    // Each combo's, for the master menu (GET api/integrations/menu, and the POS's): what it saves on.
+    public async Task<IReadOnlyDictionary<int, decimal>> OriginalPricesAsync(CancellationToken cancellationToken)
+    {
+        if (!await db.ComboOffers.AsNoTracking().AnyAsync(c => c.DeletedAtUtc == null, cancellationToken))
+            return new Dictionary<int, decimal>();
+        var data = await LoadMenuAsync(cancellationToken);
+        var originals = new Dictionary<int, decimal>();
+        foreach (var (code, combo) in data.Combos)
+            if (OriginalOf(combo.Parts, data) is { } original)
+                originals[code] = original;
+        return originals;
+    }
+
+    // Every dish a recipe here with a price of its own: their prices together; else none.
+    private static decimal? OriginalOf(IReadOnlyList<ComboPart> parts, MenuData data) =>
+        parts.Count > 0 && parts.All(p => data.AllRecipes.Any(r => r.Id == p.RecipeId)) ? RollUp(parts, data).Original : null;
 
     // Every combo, by its code; the deleted ones only when asked for.
     public async Task<ComboOffersReport> GetComboOffersAsync(bool includeDeleted, CancellationToken cancellationToken)
@@ -55,7 +78,7 @@ public sealed partial class CostingService
 
     private static ComboOfferDto Combo(ComboOffer combo, MenuData data)
     {
-        var (dishes, total, original, missing) = RollUp(combo, data);
+        var (dishes, total, original, missing) = RollUp(combo.Parts, data);
         var foodCost = combo.SellingPrice > 0 ? Percent(total / combo.SellingPrice) : (decimal?)null;
         decimal? savings = original is { } o ? Money(o - combo.SellingPrice) : null;
         return new ComboOfferDto(
@@ -66,10 +89,11 @@ public sealed partial class CostingService
     }
 
     // Each dish at its recipe's cost today, as its own card costs it (its shared costs a meal too).
-    private static (IReadOnlyList<ComboDishDto> Dishes, decimal Total, decimal? Original, IReadOnlyList<string> Missing) RollUp(ComboOffer combo, MenuData data)
+    private static (IReadOnlyList<ComboDishDto> Dishes, decimal Total, decimal? Original, IReadOnlyList<string> Missing) RollUp(
+        IReadOnlyList<ComboPart> parts, MenuData data)
     {
         var dishes = new List<ComboDishDto>();
-        foreach (var part in combo.Parts)
+        foreach (var part in parts)
         {
             if (data.AllRecipes.FirstOrDefault(r => r.Id == part.RecipeId) is not { } recipe)
                 continue;
@@ -91,7 +115,7 @@ public sealed partial class CostingService
     // recipe or lines of its own.
     private static RecipeCostCard ComboCard(Target target, ComboOffer combo, MenuData data)
     {
-        var (dishes, total, _, missing) = RollUp(combo, data);
+        var (dishes, total, _, missing) = RollUp(combo.Parts, data);
         var shared = Money(dishes.Sum(d => (data.AllRecipes.First(r => r.Id == d.RecipeId) is var r ? Card(r, data).SharedCostPerPortion : 0) * d.Quantity));
         var price = target.Price;
         var foodCost = price > 0 ? Percent(total / price.Value) : (decimal?)null;

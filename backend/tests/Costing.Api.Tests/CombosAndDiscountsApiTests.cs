@@ -95,4 +95,74 @@ public class CombosAndDiscountsApiTests
         Assert.Equal(HttpStatusCode.NoContent, (await manager.DeleteAsync($"/api/inventory/combos/{combo}", Cancel)).StatusCode);
         Assert.Empty((await Json(await manager.GetAsync("/api/costing/combos", Cancel))).GetProperty("combos").EnumerateArray());
     }
+
+    private const string MenuKey = "test-costing-menu-key-offers-abcdefghijkl";
+
+    [Fact]
+    public async Task A_single_dish_offer_sells_below_its_own_price_and_the_master_menu_gives_its_original_price()
+    {
+        await using var api = await TestApi.StartAsync(new Dictionary<string, string> { ["COSTING_MENU_API_KEY"] = MenuKey });
+        var manager = await api.ManagerAsync();
+
+        // Ertugrul at 3,350 on the menu, made of a 500 g beef recipe.
+        await Json(await manager.PostAsJsonAsync("/api/menu/categories", new { name = "Grill" }, Cancel));
+        await Json(await manager.PostAsJsonAsync("/api/menu/items", new
+        {
+            number = 12, name = "Ertugrul", nameAr = "ارطغل", category = "Grill", price = 3_350, isPriceBasedOnAddons = false,
+            sizes = Array.Empty<object>(), addOnIds = Array.Empty<int>(),
+        }, Cancel));
+        var beef = (await Json(await manager.PostAsJsonAsync("/api/inventory/raw-materials", new
+        {
+            name = "Beef", unit = "Gram", purchaseUnit = "kg", purchaseUnitSize = 1000, costPerPurchaseUnit = 400,
+        }, Cancel))).GetProperty("id").GetGuid();
+        var kitchen = Guid.NewGuid();
+        await Json(await manager.PutAsJsonAsync($"/api/inventory/recipe-categories/{kitchen}", new { name = "Grill" }, Cancel));
+        var dish = (await Json(await manager.PostAsJsonAsync("/api/inventory/recipes", new
+        {
+            targetKind = "MenuItem", catalogItemId = 12, portions = 1, recipeCategoryId = kitchen, ingredients = new[] { new { rawMaterialId = beef, quantity = 500 } },
+        }, Cancel))).GetProperty("id").GetGuid();
+
+        var offer = Guid.NewGuid();
+        object Body(decimal price, int quantity = 1) => new
+        {
+            code = 9101, name = "Ertugrul offer", nameAr = "عرض ارطغل", sellingPrice = price, isActive = true, items = new[] { new { recipeId = dish, quantity } },
+        };
+
+        // One of it at its own price, or more: no offer, said in both languages, nothing saved.
+        foreach (var price in new[] { 3_350m, 3_500m })
+        {
+            var refused = await manager.PutAsJsonAsync($"/api/inventory/combos/{offer}", Body(price), Cancel);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+            var said = await refused.Content.ReadAsStringAsync(Cancel);
+            Assert.Contains("For a single-item offer, the offer price must be lower than the original price.", said);
+            Assert.Contains("للعرض على صنف واحد، يجب أن يكون سعر العرض أقل من السعر الأصلي.", said);
+        }
+        Assert.Empty((await Json(await manager.GetAsync("/api/costing/combos", Cancel))).GetProperty("combos").EnumerateArray());
+
+        // At half its price: saved, saving 1,675 on 3,350.
+        Assert.Equal(9101, (await Json(await manager.PutAsJsonAsync($"/api/inventory/combos/{offer}", Body(1_675), Cancel))).GetProperty("code").GetInt32());
+        var one = (await Json(await manager.GetAsync("/api/costing/combos", Cancel))).GetProperty("combos").EnumerateArray().Single();
+        Assert.Equal((1_675m, 3_350m, 1_675m), (one.GetProperty("sellingPrice").GetDecimal(), one.GetProperty("originalPrice").GetDecimal(), one.GetProperty("savings").GetDecimal()));
+
+        // The master menu, the delivery app's and the POS's: the offer at its price, its original price
+        // beside it; the dish itself at its own price, no original price.
+        using var delivery = api.Anonymous();
+        delivery.DefaultRequestHeaders.Add("X-Api-Key", MenuKey);
+        var key = (await Json(await manager.PostAsync("/api/settings/pos-integration/key", null, Cancel))).GetProperty("key").GetString()!;
+        using var pos = api.Anonymous();
+        pos.DefaultRequestHeaders.Add("X-Api-Key", key);
+        foreach (var feed in new[] { await Json(await delivery.GetAsync("/api/integrations/menu", Cancel)), await Json(await pos.GetAsync("/api/integrations/pos/menu", Cancel)) })
+        {
+            var items = feed.GetProperty("items").EnumerateArray().ToDictionary(i => i.GetProperty("code").GetInt32());
+            Assert.Equal((1_675m, 3_350m, "Combos & offers"),
+                (items[9101].GetProperty("price").GetDecimal(), items[9101].GetProperty("originalPrice").GetDecimal(), items[9101].GetProperty("category").GetString()));
+            Assert.Equal((3_350m, JsonValueKind.Null), (items[12].GetProperty("price").GetDecimal(), items[12].GetProperty("originalPrice").ValueKind));
+        }
+
+        // Two of it at more than its original price together: a combo, as before; nothing it saves on, no original price.
+        await Json(await manager.PutAsJsonAsync($"/api/inventory/combos/{offer}", Body(7_000, 2), Cancel));
+        var menu = await Json(await delivery.GetAsync("/api/integrations/menu", Cancel));
+        var duo = menu.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("code").GetInt32() == 9101);
+        Assert.Equal((7_000m, JsonValueKind.Null), (duo.GetProperty("price").GetDecimal(), duo.GetProperty("originalPrice").ValueKind));
+    }
 }

@@ -106,6 +106,8 @@ public sealed class TestCosting
         services.AddSingleton<Costing.Application.Categories.IItemConversions>(new NoItemConversions());
         services.AddSingleton<IMenuRepository>(Menu);
         services.AddSingleton<Costing.Domain.Menu.IComboOfferRepository>(Combos);
+        // The dishes' own prices are worked out by the costing reports (Infrastructure): none here.
+        services.AddSingleton<Costing.Application.Menu.IComboPrices>(new NoComboPrices());
         services.AddSingleton<Costing.Domain.FixedAssets.IFixedAssetRepository>(FixedAssets);
         services.AddSingleton<IPurchaseOrderRepository>(PurchaseOrders);
         services.AddSingleton<ISalesReceiptRepository>(Sales);
@@ -154,6 +156,14 @@ public sealed class TestCosting
     {
         using var scope = _services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<ISender>().Send(request);
+    }
+
+    private sealed class NoComboPrices : Costing.Application.Menu.IComboPrices
+    {
+        public Task<decimal?> OriginalPriceAsync(IReadOnlyList<ComboPart> parts, CancellationToken cancellationToken) => Task.FromResult<decimal?>(null);
+
+        public Task<IReadOnlyDictionary<int, decimal>> OriginalPricesAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<int, decimal>>(new Dictionary<int, decimal>());
     }
 
     private sealed class NoUnitOfWork : IUnitOfWork

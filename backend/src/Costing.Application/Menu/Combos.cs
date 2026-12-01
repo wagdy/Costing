@@ -20,6 +20,17 @@ public sealed record SaveComboOfferCommand(
 
 public sealed record ComboOfferSaved(Guid Id, int Code);
 
+// The dishes' own prices together (Σ each dish's own price × its quantity), as Recipes → Combos &
+// offers works them out: the menu's price of each, or an off-menu recipe's planned price; null when a
+// dish has none. What a single-item offer must sell below, and what the menu shows a combo saving on.
+public interface IComboPrices
+{
+    Task<decimal?> OriginalPriceAsync(IReadOnlyList<ComboPart> parts, CancellationToken cancellationToken);
+
+    // Every combo not deleted whose dishes all have a price, by the menu number it is sold under.
+    Task<IReadOnlyDictionary<int, decimal>> OriginalPricesAsync(CancellationToken cancellationToken);
+}
+
 // Off the menu and the list, kept for the sales that name it.
 public sealed record DeleteComboOfferCommand(Guid Id, string StaffName = "") : IRequest;
 
@@ -32,7 +43,8 @@ public static class ComboRules
         "This is a combo offer: change it on Recipes → Combos & offers. · هذا عرض مجمع: عدّله من الوصفات ← العروض المجمعة.";
 }
 
-internal sealed class SaveComboOfferHandler(IComboOfferRepository combos, IRecipeRepository recipes, IMenuRepository menu, IUnitOfWork unitOfWork)
+internal sealed class SaveComboOfferHandler(
+    IComboOfferRepository combos, IRecipeRepository recipes, IMenuRepository menu, IComboPrices prices, IUnitOfWork unitOfWork)
     : IRequestHandler<SaveComboOfferCommand, ComboOfferSaved>
 {
     public async Task<ComboOfferSaved> Handle(SaveComboOfferCommand request, CancellationToken cancellationToken)
@@ -46,13 +58,16 @@ internal sealed class SaveComboOfferHandler(IComboOfferRepository combos, IRecip
                 throw new DomainException($"{recipe.Name ?? "A recipe"} is deleted: it cannot go in a combo. · الوصفة محذوفة.");
         }
 
+        // One dish, one of it: an offer only below its own price.
+        var original = items.Sum(i => i.Quantity) < 2 ? await prices.OriginalPriceAsync(items, cancellationToken) : null;
+
         var combo = await combos.GetByIdAsync(request.Id, cancellationToken);
         MenuItem? menuItem;
         if (combo is null)
         {
             if (await menu.GetItemAsync(request.Code, cancellationToken) is { } taken)
                 throw new DomainException($"Number {request.Code} is {taken.Name}'s on the menu: choose another. · الرقم مستخدم.");
-            combo = new ComboOffer(request.Id, request.Code, request.Name, request.NameAr, request.SellingPrice, request.IsActive, items);
+            combo = new ComboOffer(request.Id, request.Code, request.Name, request.NameAr, request.SellingPrice, request.IsActive, items, original);
             combos.Add(combo);
             await EnsureCategoryAsync(cancellationToken);
             menuItem = new MenuItem(combo.Code, combo.Name, combo.NameAr, ComboOffer.MenuCategory, combo.SellingPrice, false);
@@ -62,7 +77,7 @@ internal sealed class SaveComboOfferHandler(IComboOfferRepository combos, IRecip
         {
             if (combo.Code != request.Code)
                 throw new DomainException("A combo keeps its code: its sales are under it. · كود العرض لا يتغير.");
-            combo.Change(request.Name, request.NameAr, request.SellingPrice, request.IsActive, items);
+            combo.Change(request.Name, request.NameAr, request.SellingPrice, request.IsActive, items, original);
             menuItem = await menu.GetItemAsync(combo.Code, cancellationToken);
             if (menuItem is null)
             {

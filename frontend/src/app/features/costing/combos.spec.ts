@@ -6,7 +6,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { ComboOffer, ComboOffersReport, CostingApi, RecipeCostCard } from '../../core/costing/costing.api';
 import { NotifyService } from '../../core/ui/notify.service';
-import { ComboDialog, ComboDialogData } from './combo-dialog';
+import { ComboDialog, ComboDialogData, SINGLE_ITEM_NO_PRICE, SINGLE_ITEM_OFFER } from './combo-dialog';
 import { CombosPage } from './combos-page';
 
 const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
@@ -159,6 +159,55 @@ describe('combo offers (العروض المجمعة)', () => {
     expect(saveCombo.mock.lastCall![0]).toBe('duo');
     expect(page['problem']()).toContain("Number 9002 is Burger's on the menu");
     expect(close).not.toHaveBeenCalled();
+  });
+
+  it('saves one dish, one of it, as an offer below its own price, and refuses it at its own price or with none to compare', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        ...providers(),
+        { provide: MatDialogRef, useValue: { close } },
+        { provide: MAT_DIALOG_DATA, useValue: { combo: null, nextCode: 9002, foodCostTargetPercent: 30, recipes: [burger, lemonade, dip] } satisfies ComboDialogData },
+      ],
+    });
+    const fixture = TestBed.createComponent(ComboDialog);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const page = fixture.componentInstance as unknown as Record<string, any>;
+
+    page['name'].set('Burger offer');
+    page['change'](0, { recipeId: 'burger', quantity: 1 });
+    page['remove'](1);
+
+    // At its own price (120) or more: no offer, nothing sent.
+    for (const price of [120, 150]) {
+      page['price'].set(price);
+      await page['save']();
+      expect(page['problem']()).toBe(SINGLE_ITEM_OFFER);
+    }
+    // A dish with no price of its own: nothing to be cheaper than.
+    page['change'](0, { recipeId: 'dip' });
+    page['price'].set(3);
+    await page['save']();
+    expect(page['problem']()).toBe(SINGLE_ITEM_NO_PRICE);
+    expect(saveCombo).not.toHaveBeenCalled();
+
+    // Half price: an offer, saving half; saved as one dish, one of it.
+    page['change'](0, { recipeId: 'burger' });
+    page['price'].set(60);
+    fixture.detectChanges();
+    expect(text(el.querySelectorAll('.summary .chip')[0])).toBe('saves L.E 60.00 · 50%');
+    await page['save']();
+    expect(saveCombo).toHaveBeenCalledWith(expect.any(String), {
+      code: 9002, name: 'Burger offer', nameAr: null, sellingPrice: 60, isActive: true, items: [{ recipeId: 'burger', quantity: 1 }],
+    });
+    expect(close).toHaveBeenCalledWith(true);
+
+    // Two of it is a combo as before, whatever its price.
+    page['change'](0, { quantity: 2 });
+    page['price'].set(300);
+    await page['save']();
+    expect(saveCombo.mock.lastCall![1].items).toEqual([{ recipeId: 'burger', quantity: 2 }]);
   });
 
   it('shows the combos without building them to anyone who may not change recipes', async () => {

@@ -256,7 +256,10 @@ kitchen already has: no bill of materials is entered again. A combo (`ComboOffer
 a name and Arabic name, its **selling price** and whether it is **on sale**; its dishes
 (`ComboOfferItems`) are existing recipes (a menu item's, a size's, an add-on's or one off the menu),
 each with how many of it one combo takes (1 to 99, each recipe once, 20 at most, two dishes at
-least or two of one). Endpoints: `GET api/costing/combos` (Recipes, Menu or Reports; `nextCode`
+least or two of one). **One dish, one of it, is a single-item offer**: saved only below the dish's
+own price (its original separate price), refused otherwise ("For a single-item offer, the offer
+price must be lower than the original price. · للعرض على صنف واحد، يجب أن يكون سعر العرض أقل من السعر الأصلي.",
+or, with no price of the dish's own to compare, that it needs one). Endpoints: `GET api/costing/combos` (Recipes, Menu or Reports; `nextCode`
 for a new one), `PUT api/inventory/combos/{id}` and `DELETE api/inventory/combos/{id}` (Recipes and
 `inventory.manage`).
 
@@ -322,6 +325,9 @@ server's `COSTING_MENU_API_KEY` (unset, the door is shut, 401). It is the POS's 
 the categories' codes, each item's `categoryCode`, `availableInPos`, `availableInDelivery`,
 `addOnsRequired`, `addOnsSingleChoice` and `addOnCodes`, the add-ons' list with their channels and
 `hasRecipe`, and the codes no longer sold (`discontinuedItemCodes`, `discontinuedAddOnCodes`).
+A combo or single-item offer selling below its dishes' own prices together carries `originalPrice`
+(the original separate price, shown struck through beside `price`); every other item has null. The
+POS's menu carries it too.
 `GET /api/integrations/menu/ping` tests the key.
 
 ### Putting recipes on the menu (إضافة للمنيو)

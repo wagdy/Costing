@@ -41,6 +41,37 @@ public class CombosAndDiscountsTests
     }
 
     [Fact]
+    public void One_dish_one_of_it_is_an_offer_only_below_its_own_price_and_sells_as_that_dish()
+    {
+        var ertugrul = new Recipe(RecipeTarget.ForMenuItem(12));
+        var beef = Bought("Beef", 400);
+        ertugrul.SetIngredient(beef, 500);
+
+        // 1 × Ertugrul, 3,350 on its own, at 1,675: a single-item offer.
+        var offer = new ComboOffer(Guid.NewGuid(), 9101, "Ertugrul offer", "عرض ارطغل", 1_675, true, [new(ertugrul.Id, 1)], originalPrice: 3_350);
+        Assert.Equal((1_675m, 1), (offer.SellingPrice, offer.Items.Single().Quantity));
+
+        // At its own price or more it is no offer; with no price of its own to compare, neither.
+        foreach (var price in new[] { 3_350m, 4_000m, 3_349.999m })
+            Assert.Equal(ComboOffer.SingleItemOffer,
+                Assert.Throws<DomainException>(() => new ComboOffer(Guid.NewGuid(), 9102, "Ertugrul", null, price, true, [new(ertugrul.Id, 1)], 3_350)).Message);
+        Assert.Equal(ComboOffer.SingleItemNoPrice,
+            Assert.Throws<DomainException>(() => new ComboOffer(Guid.NewGuid(), 9102, "Ertugrul", null, 1_000, true, [new(ertugrul.Id, 1)])).Message);
+        Assert.Equal(ComboOffer.SingleItemOffer,
+            Assert.Throws<DomainException>(() => offer.Change("Ertugrul offer", null, 3_350, true, [new(ertugrul.Id, 1)], 3_350)).Message);
+        Assert.Equal(1_675m, offer.SellingPrice);
+
+        // Two of it is a combo, as before, at whatever price.
+        offer.Change("Ertugrul duo", null, 7_000, true, [new(ertugrul.Id, 2)]);
+        Assert.Equal((7_000m, 2), (offer.SellingPrice, offer.Items.Single().Quantity));
+
+        // Sold, the single-item offer takes the dish's stock once a sale, as the dish itself would.
+        var parts = new Dictionary<int, IReadOnlyList<ComboPart>> { [9101] = [new(ertugrul.Id, 1)] };
+        Assert.Equal(1_500m, StockRequirements.For(new SoldItem(9101, null, [], 3), [ertugrul], parts)[beef.Id]);
+        Assert.Equal([ertugrul.Id], StockRequirements.RecipeIdsFor([new SoldItem(9101, null, [], 1)], parts).ToList());
+    }
+
+    [Fact]
     public void A_combo_on_the_menu_is_its_name_price_and_availability_with_no_sizes_or_add_ons()
     {
         var combo = new ComboOffer(Guid.NewGuid(), 9001, "Pizza duo", "ثنائي", 200, false, [new(Guid.NewGuid(), 2)]);

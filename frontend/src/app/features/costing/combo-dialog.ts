@@ -73,7 +73,10 @@ interface Line {
         </mat-form-field>
         <mat-slide-toggle [checked]="active()" (change)="active.set($event.checked)">On sale · متاح للبيع</mat-slide-toggle>
       </div>
-      <p class="muted small">Sold under its code like any menu item: the menu, the sales and the POS read it in the Combos &amp; offers category.</p>
+      <p class="muted small">
+        Sold under its code like any menu item: the menu, the sales and the POS read it in the Combos &amp; offers category. One dish, one of it, is an
+        offer: at less than its own price.
+      </p>
 
       <div class="table-wrap">
         <table class="grid dishes">
@@ -285,6 +288,18 @@ export class ComboDialog {
       this.problem.set('Choose each dish and how many of it, 1 to 99. · اختر الأصناف وعددها.');
       return;
     }
+    // One dish, one of it: an offer only for less than it sells at on its own (the server says so too).
+    if (items.reduce((sum, i) => sum + i.quantity, 0) < 2) {
+      const original = this.totals().original;
+      if (original === null) {
+        this.problem.set(SINGLE_ITEM_NO_PRICE);
+        return;
+      }
+      if (round(price) >= original) {
+        this.problem.set(SINGLE_ITEM_OFFER);
+        return;
+      }
+    }
     this.saving.set(true);
     this.problem.set(null);
     try {
@@ -302,6 +317,12 @@ export class ComboDialog {
     }
   }
 }
+
+// A single-item offer (one dish, one of it): as ComboOffer.SingleItemOffer / SingleItemNoPrice say it.
+export const SINGLE_ITEM_OFFER =
+  'For a single-item offer, the offer price must be lower than the original price. · للعرض على صنف واحد، يجب أن يكون سعر العرض أقل من السعر الأصلي.';
+export const SINGLE_ITEM_NO_PRICE =
+  'For a single-item offer, the dish needs a price of its own (on the menu, or a planned price) to sell it below. · للعرض على صنف واحد، يجب أن يكون للصنف سعر أصلي.';
 
 function round(value: number): number {
   return Math.round(value * 100) / 100;

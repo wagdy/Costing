@@ -137,12 +137,14 @@ internal sealed class VerifyPosKeyHandler(IPosLinkStore links) : IRequestHandler
 // any number, unless AddOnsRequired or AddOnsSingleChoice), and where it is sold (AvailableInPos,
 // AvailableInDelivery). Add-ons are their own list, never dishes of a category. What Costing no longer
 // sells (deleted) is listed by code, for the others to take off without losing past orders.
+// OriginalPrice: a combo's or a single-item offer's dishes at their own prices together, the price it
+// is cheaper than (struck through beside Price), when it is more than Price; null for any other item.
 public sealed record PosMenuSizeDto(string Code, int VariantId, string Name, string? NameAr, decimal Price);
 
 public sealed record PosMenuItemDto(
     int Code, string Name, string? NameAr, string Category, decimal Price, bool IsAvailable, bool PricedByAddOns, bool HasRecipe,
     IReadOnlyList<PosMenuSizeDto> Sizes, IReadOnlyList<string> AddOnCodes, string? CategoryCode = null, bool AvailableInPos = true,
-    bool AvailableInDelivery = true, bool AddOnsRequired = false, bool AddOnsSingleChoice = false);
+    bool AvailableInDelivery = true, bool AddOnsRequired = false, bool AddOnsSingleChoice = false, decimal? OriginalPrice = null);
 
 public sealed record PosMenuCategoryDto(string Name, string? NameAr, int DisplayOrder, string? Code = null);
 
@@ -154,7 +156,7 @@ public sealed record PosMenuDto(DateTime AtUtc, IReadOnlyList<PosMenuCategoryDto
 
 public sealed record GetPosMenuQuery : IRequest<PosMenuDto>;
 
-internal sealed class GetPosMenuHandler(IMenuRepository menu, IRecipeRepository recipes) : IRequestHandler<GetPosMenuQuery, PosMenuDto>
+internal sealed class GetPosMenuHandler(IMenuRepository menu, IRecipeRepository recipes, Menu.IComboPrices comboPrices) : IRequestHandler<GetPosMenuQuery, PosMenuDto>
 {
     public async Task<PosMenuDto> Handle(GetPosMenuQuery request, CancellationToken cancellationToken)
     {
@@ -170,6 +172,9 @@ internal sealed class GetPosMenuHandler(IMenuRepository menu, IRecipeRepository 
         var withRecipe = recipeTargets.Where(t => t.Kind == RecipeTargetKind.MenuItem).Select(t => t.CatalogItemId).ToHashSet();
         var addOnsWithRecipe = recipeTargets.Where(t => t.Kind == RecipeTargetKind.AddOn).Select(t => t.CatalogItemId).ToHashSet();
         var live = addOns.Select(a => a.Id).ToHashSet();
+        // A combo's original separate price, shown struck through only where it saves something.
+        var originals = items.Any(i => i.IsCombo) ? await comboPrices.OriginalPricesAsync(cancellationToken) : new Dictionary<int, decimal>();
+        decimal? OriginalOf(MenuItem item) => item.IsCombo && originals.TryGetValue(item.Id, out var original) && original > item.Price ? original : null;
         var categoryCodes = categories.GroupBy(c => c.Name.Trim(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => $"C{g.First().Id}", StringComparer.OrdinalIgnoreCase);
 
@@ -180,7 +185,7 @@ internal sealed class GetPosMenuHandler(IMenuRepository menu, IRecipeRepository 
                 i.Id, i.Name, i.NameAr, i.Category, i.Price, i.IsAvailable, i.IsPriceBasedOnAddons, withRecipe.Contains(i.Id),
                 i.Variants.OrderBy(v => v.DisplayOrder).Select(v => new PosMenuSizeDto($"{i.Id}-{v.Id}", v.Id, v.Name, v.NameAr, v.Price)).ToList(),
                 i.AddOnIds.Where(live.Contains).Select(id => $"A{id}").ToList(), categoryCodes.GetValueOrDefault(i.Category.Trim()),
-                i.AvailableInPos, i.AvailableInDelivery, i.AddOnsRequired, i.AddOnsSingleChoice)).ToList(),
+                i.AvailableInPos, i.AvailableInDelivery, i.AddOnsRequired, i.AddOnsSingleChoice, OriginalOf(i))).ToList(),
             addOns.Select(a => new PosMenuAddOnDto($"A{a.Id}", a.Name, a.NameAr, a.Price, a.IsAvailable, a.AvailableInPos, a.AvailableInDelivery,
                 addOnsWithRecipe.Contains(a.Id))).ToList(),
             everyItem.Where(i => i.IsDeleted).Select(i => i.Id).Order().ToList(),
