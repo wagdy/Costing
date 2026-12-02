@@ -4,7 +4,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Company } from '../../core/settings/company';
 import { hasLocations } from '../../core/settings/company-structure';
 import { Permissions } from '../../core/auth/permissions';
-import { CostingAccess, costingGroups, costingTabs } from '../../core/costing/costing-tabs';
+import { CostingAccess, costingGroups, costingTabs, posSections } from '../../core/costing/costing-tabs';
 import { SideLayout, SideSection } from '../shared/side-layout';
 import { Approvals } from './approvals';
 
@@ -33,7 +33,8 @@ export class CostingShell {
 
   protected readonly sections = computed<SideSection[]>(() => {
     const waiting = this.approvals.pending().length;
-    const tabs: SideSection[] = costingTabs.filter((t) => this.access.has(t.tab));
+    // The POS tab is its pages, listed in a group of their own at the end (posSections).
+    const tabs: SideSection[] = costingTabs.filter((t) => t.tab !== 'Pos' && this.access.has(t.tab));
     // Internal transfers, once the company keeps stock in more than one place: after the counts, for
     // whoever counts or keeps the raw materials.
     if (hasLocations(this.company.mode()) && (this.access.has('Counts') || this.access.has('Materials'))) {
@@ -61,6 +62,7 @@ export class CostingShell {
       ...(this.auth.can(Permissions.UsersManage)
         ? [{ path: 'permissions', en: 'Permissions', ar: 'الصلاحيات', icon: 'admin_panel_settings', group: costingGroups.finance }]
         : []),
+      ...posSections.filter((s) => this.access.has(s.tab)).map(({ path, en, ar, icon, group }) => ({ path, en, ar, icon, group })),
     ];
   });
 

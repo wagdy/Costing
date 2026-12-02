@@ -35,6 +35,29 @@ public class LiveSalesMathTests
         LiveSalesMath.Build(day, costing ?? [], fromPos ?? [], recipes ?? [], target, DateTime.UtcNow, utc => utc.ToString("HH:mm"));
 
     [Fact]
+    public void The_POS_s_discounts_are_added_up_by_name_over_the_days_the_largest_first()
+    {
+        var owner = Guid.NewGuid();
+        var one = Day(new DateOnly(2026, 11, 19)) with
+        {
+            Discounts = [new PosLiveDiscount(owner, "Owner", "أونر", "Rule", 2, 300), new PosLiveDiscount(null, "Hospitality", null, "Manual", 1, 25)],
+        };
+        var two = Day(new DateOnly(2026, 11, 20)) with
+        {
+            Discounts =
+            [
+                new PosLiveDiscount(owner, "Owner", "أونر", "Rule", 1, 150), new PosLiveDiscount(null, "hospitality", null, "Manual", 2, 40),
+                new PosLiveDiscount(null, "Points redeemed", "نقاط مستبدلة", "Points", 1, 10),
+            ],
+        };
+        var both = LiveSalesMath.Combine([one, two]);
+        Assert.Equal([("Owner", "Rule", 3, 450m), ("Hospitality", "Manual", 3, 65m), ("Points redeemed", "Points", 1, 10m)],
+            both.Discounts!.Select(d => (d.Name, d.Kind, d.Count, d.Amount)));
+        Assert.Equal(owner, both.Discounts![0].RuleId);
+        Assert.Same(one, LiveSalesMath.Combine([one]));
+    }
+
+    [Fact]
     public void Every_expense_is_counted_once_whoever_recorded_it()
     {
         var costing = new List<LiveExpense>

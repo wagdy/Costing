@@ -39,6 +39,8 @@ public sealed class TestCosting
     public InventoryStore Inventory { get; } = new();
     public MenuStore Menu { get; } = new();
     public ComboStore Combos { get; } = new();
+    public PosDiscountRuleStore PosDiscounts { get; } = new();
+    public PosUserStore PosUsers { get; } = new();
     public FixedAssetStore FixedAssets { get; } = new();
     public AuditStore Audit { get; } = new();
     public BranchStore Branches { get; } = new();
@@ -106,6 +108,8 @@ public sealed class TestCosting
         services.AddSingleton<Costing.Application.Categories.IItemConversions>(new NoItemConversions());
         services.AddSingleton<IMenuRepository>(Menu);
         services.AddSingleton<Costing.Domain.Menu.IComboOfferRepository>(Combos);
+        services.AddSingleton<Costing.Domain.Pos.IPosDiscountRuleRepository>(PosDiscounts);
+        services.AddSingleton<Costing.Domain.Pos.IPosUserRepository>(PosUsers);
         // The dishes' own prices are worked out by the costing reports (Infrastructure): none here.
         services.AddSingleton<Costing.Application.Menu.IComboPrices>(new NoComboPrices());
         services.AddSingleton<Costing.Domain.FixedAssets.IFixedAssetRepository>(FixedAssets);
@@ -987,3 +991,25 @@ public sealed class NamesFromTheTestMenu : Costing.Application.Approvals.IRecord
     // behind the calendar.
     public int BusinessDayBehind { get; set; }
 }
+
+public sealed class PosDiscountRuleStore : Costing.Domain.Pos.IPosDiscountRuleRepository
+{
+    public List<Costing.Domain.Pos.PosDiscountRule> All { get; } = new();
+
+    public Task<Costing.Domain.Pos.PosDiscountRule?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult(All.SingleOrDefault(r => r.Id == id));
+    public void Add(Costing.Domain.Pos.PosDiscountRule aggregate) => All.Add(aggregate);
+    public void Remove(Costing.Domain.Pos.PosDiscountRule rule) => All.Remove(rule);
+    public Task<IReadOnlyList<Costing.Domain.Pos.PosDiscountRule>> GetAllAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<Costing.Domain.Pos.PosDiscountRule>>(All.OrderBy(r => r.SortOrder).ThenBy(r => r.Code).ToList());
+}
+
+public sealed class PosUserStore : Costing.Domain.Pos.IPosUserRepository
+{
+    public List<Costing.Domain.Pos.PosUser> All { get; } = new();
+
+    public Task<Costing.Domain.Pos.PosUser?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) => Task.FromResult(All.SingleOrDefault(u => u.Id == id));
+    public void Add(Costing.Domain.Pos.PosUser aggregate) => All.Add(aggregate);
+    public Task<IReadOnlyList<Costing.Domain.Pos.PosUser>> GetAllAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<Costing.Domain.Pos.PosUser>>(All.OrderBy(u => u.Name).ToList());
+}
+

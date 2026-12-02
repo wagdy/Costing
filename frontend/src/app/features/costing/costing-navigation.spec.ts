@@ -83,13 +83,55 @@ describe('the costing navigation', () => {
     );
     expect(manager.map((s) => s.path)).toEqual([
       'materials', 'recipes', 'production', 'menu', 'sales', 'purchases', 'expense-items', 'counts', 'waste', 'financials', 'reports', 'settings',
-      'approvals', 'permissions',
+      'approvals', 'permissions', 'pos/live',
     ]);
     expect(manager.find((s) => s.path === 'approvals')).toMatchObject({ en: 'Approvals', ar: 'طلبات معلقة', count: 2 });
 
     // A storekeeper: the stock, and what they asked for; no Permissions.
     const storekeeper = await shell(['Materials', 'Purchases', 'Counts', 'Waste', 'Production'], (p) => p !== Permissions.UsersManage);
     expect(storekeeper.map((s) => s.path)).toEqual(['materials', 'production', 'purchases', 'counts', 'waste', 'approvals']);
+  });
+
+  it('lists the POS group last, below Financials & admin: the live day for whoever reads the reports, its settings for whoever has the POS tab', async () => {
+    const shell = async (tabs: CostingTab[]) => {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter([]),
+          { provide: AuthService, useValue: { me: () => null, can: () => true } },
+          { provide: CostingAccess, useValue: { has: (t: CostingTab) => tabs.includes(t) } },
+          { provide: Approvals, useValue: { canApprove: () => true, pending: signal([]), refresh: vi.fn() } },
+        ],
+      });
+      const fixture = TestBed.createComponent(CostingShell);
+      await fixture.whenStable();
+      return (fixture.componentInstance as unknown as Record<string, any>)['sections']() as { path: string; en: string; ar: string; group?: { key: string; en: string; ar: string } }[];
+    };
+
+    const manager = await shell(['Financials', 'Reports', 'CostSettings', 'Pos']);
+    const pos = manager.filter((s) => s.group?.key === 'pos');
+    expect(pos.map((s) => [s.path, s.en, s.ar])).toEqual([
+      ['pos/live', 'Live daily sales', 'المبيعات اللحظية'],
+      ['pos/discounts', 'POS Discounts', 'خصومات نقطة البيع'],
+      ['pos/users', 'POS Users', 'مستخدمو الكاشير'],
+      ['pos/menu-visibility', 'POS Menu Visibility', 'ظهور أصناف الكاشير'],
+    ]);
+    expect(pos[0].group).toMatchObject({ en: 'POS', ar: 'نقطة البيع' });
+    // Last, after the finance group's Approvals and Permissions; the POS tab itself never a section.
+    expect(manager.slice(-4).map((s) => s.path)).toEqual(pos.map((s) => s.path));
+    expect(manager.findIndex((s) => s.path === 'permissions')).toBeLessThan(manager.findIndex((s) => s.path === 'pos/live'));
+
+    // The reports without the POS tab: the live day alone; the POS tab without the reports: its settings.
+    expect((await shell(['Reports'])).filter((s) => s.group?.key === 'pos').map((s) => s.path)).toEqual(['pos/live']);
+    expect((await shell(['Pos'])).filter((s) => s.group?.key === 'pos').map((s) => s.path)).toEqual(['pos/discounts', 'pos/users', 'pos/menu-visibility']);
+    expect((await shell(['Materials'])).some((s) => s.group?.key === 'pos')).toBe(false);
+
+    // Each page guarded by its tab.
+    const costing = find(routes, 'costing')!;
+    const posRoute = costing.children!.find((r) => r.path === 'pos')!;
+    expect(posRoute.children!.map((r) => [r.path, r.redirectTo ?? (r.loadComponent ? 'page' : undefined), (r.canActivate ?? []).length])).toEqual([
+      ['', 'discounts', 0], ['live', 'page', 1], ['discounts', 'page', 1], ['users', 'page', 1], ['menu-visibility', 'page', 1],
+    ]);
   });
 
   it('lists Internal transfers after the counts only once the company keeps stock in more than one place', async () => {

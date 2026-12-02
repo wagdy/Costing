@@ -130,6 +130,18 @@ export interface PosLiveDay {
   hourly: PosLiveHour[];
   yesterdayHourly?: PosLiveHour[] | null;
   oldestOpenCheckAtUtc?: string | null;
+  // The day's discounts by name (تفاصيل خصومات نقطة البيع): each named one of POS → Discounts, each
+  // reason a cashier typed for their own, the points redeemed.
+  discounts?: PosLiveDiscount[] | null;
+}
+
+export interface PosLiveDiscount {
+  ruleId: string | null;
+  name: string;
+  nameAr: string | null;
+  kind: 'Rule' | 'Manual' | 'Points';
+  count: number;
+  amount: number;
 }
 
 export interface LiveDayFigures {

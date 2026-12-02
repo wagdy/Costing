@@ -40,6 +40,9 @@ public class PeriodLockTests
         ["SaveMenuCategoryCommand"] = "menu", ["DeleteMenuCategoryCommand"] = "menu", ["SaveMenuItemCommand"] = "menu",
         ["SetMenuItemDeletedCommand"] = "menu", ["ImportMenuCommand"] = "menu", ["AddRecipesToMenuCommand"] = "menu",
         ["SaveComboOfferCommand"] = "menu", ["DeleteComboOfferCommand"] = "menu",
+        // The POS's settings kept here (POS → Discounts, Users, Menu visibility): what it works by, not what happened.
+        ["SavePosDiscountRuleCommand"] = "pos", ["DeletePosDiscountRuleCommand"] = "pos", ["SavePosUserCommand"] = "pos",
+        ["SetPosCategoryVisibilityCommand"] = "pos", ["SetPosItemVisibilityCommand"] = "pos",
         ["SaveRecipeCommand"] = "recipes", ["SetRecipeCommand"] = "recipes", ["DeleteRecipeCommand"] = "recipes",
         ["RestoreRecipeCommand"] = "recipes", ["ImportRecipesCommand"] = "recipes", ["SaveRecipeCategoryCommand"] = "recipes",
         ["DeleteRecipeCategoryCommand"] = "recipes", ["BulkSwapMaterialCommand"] = "recipes", ["AssignRecipeStationCommand"] = "recipes",

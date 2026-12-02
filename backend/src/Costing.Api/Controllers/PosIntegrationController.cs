@@ -15,7 +15,8 @@ namespace Costing.Api.Controllers;
 // What the restaurant's POS calls (api/integrations/pos), proving itself with the key made on
 // Settings → POS Integration, in X-API-Key (or X-Pos-Node-Key, as the POS also sends it):
 //   GET  ping       the link test
-//   GET  menu       the menu, for the POS to take as its own
+//   GET  menu       the menu, for the POS to take as its own (what POS → Menu visibility hides left out)
+//   GET  config     its named discounts and its staff (PINs as salted hashes), with an ETag
 //   POST z-report   a shift's Z report
 //   POST events     the POS's own envelope: day.closed is a shift's Z report; paid-out (an
 //                   expense, a driver's payout, a supplier payment, an advance) and credit-invoice
@@ -38,10 +39,25 @@ public sealed class PosIntegrationController(ISender sender, IPosSyncJournal jou
     [HttpGet("menu")]
     public async Task<PosMenuDto> Menu(CancellationToken cancellationToken)
     {
-        var menu = await sender.Send(new GetPosMenuQuery(), cancellationToken);
+        var menu = await sender.Send(new GetPosMenuQuery(ForPos: true), cancellationToken);
         await journal.WriteAsync(new PosSyncLog("menu", PosSyncOutcome.Served,
             $"Menu read by the POS: {menu.Items.Count} items, {menu.Items.Sum(i => i.Sizes.Count)} sizes, {menu.Categories.Count} categories."), cancellationToken);
         return menu;
+    }
+
+    // What the POS works by, offline (POS → Discounts, Users): its named discounts and its staff, the
+    // PINs as salted hashes. Unchanged since the POS last read it (If-None-Match), 304 and nothing else.
+    [HttpGet("config")]
+    public async Task<IActionResult> Config(CancellationToken cancellationToken)
+    {
+        var config = await sender.Send(new Costing.Application.Pos.GetPosConfigQuery(), cancellationToken);
+        var etag = $"\"{config.Version}\"";
+        Response.Headers.ETag = etag;
+        if (Request.Headers.IfNoneMatch.Any(v => v == etag || v == config.Version))
+            return StatusCode(StatusCodes.Status304NotModified);
+        await journal.WriteAsync(new PosSyncLog("config", PosSyncOutcome.Served,
+            $"POS settings read by the POS: {config.Discounts.Count} discounts, {config.Users.Count(u => u.IsActive)} active staff."), cancellationToken);
+        return Ok(config);
     }
 
     // The suppliers, for an expense the POS pays out of its drawer to one.

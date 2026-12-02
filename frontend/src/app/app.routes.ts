@@ -284,6 +284,22 @@ const costingChildren: Routes = [
     canActivate: [permissionGuard(Permissions.UsersManage)],
     loadComponent: () => import('./features/costing/permissions-page').then((m) => m.PermissionsPage),
   },
+  {
+    // POS (نقطة البيع): the day live from the POS, and what the POS pulls to work by (its named
+    // discounts, its staff, what of the menu it shows).
+    path: 'pos',
+    children: [
+      { path: '', pathMatch: 'full', redirectTo: 'discounts' },
+      { path: 'live', canActivate: [costingTabGuard('Reports')], loadComponent: () => import('./features/costing/live-sales-page').then((m) => m.LiveSalesPage) },
+      { path: 'discounts', canActivate: [costingTabGuard('Pos')], loadComponent: () => import('./features/costing/pos-discounts-page').then((m) => m.PosDiscountsPage) },
+      { path: 'users', canActivate: [costingTabGuard('Pos')], loadComponent: () => import('./features/costing/pos-users-page').then((m) => m.PosUsersPage) },
+      {
+        path: 'menu-visibility',
+        canActivate: [costingTabGuard('Pos')],
+        loadComponent: () => import('./features/costing/pos-menu-visibility-page').then((m) => m.PosMenuVisibilityPage),
+      },
+    ],
+  },
 ];
 
 export const routes: Routes = [

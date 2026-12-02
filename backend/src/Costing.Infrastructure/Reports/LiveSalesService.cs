@@ -47,6 +47,11 @@ public sealed record PosLiveCash(
 
 public sealed record PosLiveDayFigures(DateOnly Date, decimal GrandTotal, decimal NetSales, int OrdersCount, decimal AverageCheck);
 
+// The day's discounts as the POS gave them (تفاصيل خصومات نقطة البيع): each named discount of
+// POS → Discounts (Kind "Rule", its id), each reason a cashier typed for one of their own ("Manual"),
+// and the points redeemed ("Points"), with how many were given and what they took off together.
+public sealed record PosLiveDiscount(Guid? RuleId, string Name, string? NameAr, string Kind, int Count, decimal Amount);
+
 public sealed record PosLiveComparison(
     PosLiveDayFigures Yesterday, PosLiveDayFigures SameDayLastWeek, decimal? GrandTotalVsYesterday, decimal? GrandTotalVsLastWeek,
     decimal? NetSalesVsYesterday, decimal? OrdersVsYesterday);
@@ -55,7 +60,7 @@ public sealed record PosLiveDay(
     DateOnly BusinessDate, DateTime AsOfUtc, bool IsLive, int OpenShiftsCount, int OpenChecksCount, decimal OpenChecksTotal, PosLiveSales Sales,
     PosLivePayments Payments, PosLiveChannels Channels, IReadOnlyList<PosLiveItem> Items, IReadOnlyList<PosLiveCategory> Categories,
     IReadOnlyList<PosLiveHour> Hourly, PosLiveCash Cash, PosLiveComparison? Comparison = null, IReadOnlyList<PosLiveHour>? YesterdayHourly = null,
-    DateTime? OldestOpenCheckAtUtc = null);
+    DateTime? OldestOpenCheckAtUtc = null, IReadOnlyList<PosLiveDiscount>? Discounts = null);
 
 // ---- The dashboard (Reports → Live daily sales & cash flow) ----
 
@@ -220,8 +225,15 @@ public static class LiveSalesMath
                 Sum(days, d => d.Hourly.FirstOrDefault(x => x.Hour == h)?.NetSales ?? 0), Sum(days, d => d.Hourly.FirstOrDefault(x => x.Hour == h)?.GrandTotal ?? 0))).ToList(),
             new PosLiveCash(cash.SelectMany(c => c.PaidOuts).ToList(), Sum(cash, x => x.StaffAdvances), Sum(cash, x => x.CashRefunds), Sum(cash, x => x.TotalPosExpenses),
                 Sum(cash, x => x.OpeningFloat), Sum(cash, x => x.CashSales), Sum(cash, x => x.ExpectedCashInDrawer)),
-            null, null, last.OldestOpenCheckAtUtc);
+            null, null, last.OldestOpenCheckAtUtc, CombineDiscounts(days));
     }
+
+    // Each discount once over the days, its counts and amounts added, the largest first.
+    public static IReadOnlyList<PosLiveDiscount> CombineDiscounts(IEnumerable<PosLiveDay> days) =>
+        days.SelectMany(d => d.Discounts ?? [])
+            .GroupBy(d => (d.RuleId, Name: d.Name.Trim().ToUpperInvariant(), d.Kind))
+            .Select(g => g.First() with { Count = g.Sum(d => d.Count), Amount = Money(g.Sum(d => d.Amount)) })
+            .OrderByDescending(d => d.Amount).ToList();
 
     private static string Describe(PosLivePaidOut p) =>
         p.StaffName is { } staff ? $"{p.Description} · {staff}" : p.SupplierName is { } supplier ? $"{p.Description} · {supplier}" : p.Description;

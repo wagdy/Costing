@@ -149,6 +149,28 @@ const RefreshEvery = 15_000;
           </section>
         </div>
 
+        @if (p.discounts?.length) {
+          <section class="card discounts">
+            <h2>POS Discounts Breakdown · تفاصيل خصومات نقطة البيع</h2>
+            <table class="grid compact">
+              <thead><tr><th>Discount · الخصم</th><th>Kind · النوع</th><th class="num">Count · العدد</th><th class="num">Amount · القيمة</th></tr></thead>
+              <tbody>
+                @for (x of p.discounts; track x.kind + x.name) {
+                  <tr>
+                    <td>{{ x.name }}@if (x.nameAr && x.nameAr !== x.name) { <span class="ar">{{ x.nameAr }}</span> }</td>
+                    <td>{{ discountKinds[x.kind].en }} <span class="ar">{{ discountKinds[x.kind].ar }}</span></td>
+                    <td class="num">{{ x.count }}</td>
+                    <td class="num">{{ x.amount | money }}</td>
+                  </tr>
+                }
+              </tbody>
+              <tfoot>
+                <tr><th colspan="2">The day's discounts · إجمالي الخصومات</th><th class="num">{{ discountCount() }}</th><th class="num">{{ discountTotal() | money }}</th></tr>
+              </tfoot>
+            </table>
+          </section>
+        }
+
         <section class="card">
           <div class="card-head">
             <h2>Hour by hour · المبيعات بالساعة</h2>
@@ -329,6 +351,15 @@ const RefreshEvery = 15_000;
   `,
 })
 export class LiveSalesPage {
+  // The kinds of discount the POS gives, as the breakdown names them.
+  protected readonly discountKinds = {
+    Rule: { en: 'Named discount', ar: 'خصم جاهز' },
+    Manual: { en: "Cashier's own", ar: 'خصم يدوي' },
+    Points: { en: 'Points', ar: 'نقاط' },
+  } as const;
+  protected readonly discountCount = computed(() => (this.d()?.pos?.discounts ?? []).reduce((n, x) => n + x.count, 0));
+  protected readonly discountTotal = computed(() => Math.round((this.d()?.pos?.discounts ?? []).reduce((n, x) => n + x.amount, 0) * 100) / 100);
+
   private readonly api = inject(LiveSalesApi);
   private readonly company = inject(Company);
 

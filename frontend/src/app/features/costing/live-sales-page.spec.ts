@@ -84,6 +84,36 @@ describe('the live daily sales dashboard', () => {
     expect(expenseRows.some((r) => r.includes('Gas cylinder') && r.includes('Costing (voucher)'))).toBe(true);
   });
 
+  it('breaks the day\'s POS discounts down by name: the named ones, the cashiers\' own, the points', async () => {
+    const day = aDashboard();
+    get.mockReturnValue(of({
+      ...day,
+      pos: {
+        ...day.pos!,
+        discounts: [
+          { ruleId: 'r1', name: 'Owner', nameAr: 'أونر', kind: 'Rule', count: 2, amount: 300 },
+          { ruleId: null, name: 'Hospitality', nameAr: null, kind: 'Manual', count: 1, amount: 25 },
+          { ruleId: null, name: 'Points redeemed', nameAr: 'نقاط مستبدلة', kind: 'Points', count: 1, amount: 10 },
+        ],
+      },
+    }));
+    const { el } = await render();
+    const card = el.querySelector('section.card.discounts')!;
+    expect(text(card.querySelector('h2')!)).toBe('POS Discounts Breakdown · تفاصيل خصومات نقطة البيع');
+    // Each cell (the Arabic names on lines of their own).
+    expect([...card.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].map(text))).toEqual([
+      ['Ownerأونر', 'Named discount خصم جاهز', '2', 'L.E 300.00'],
+      ['Hospitality', "Cashier's own خصم يدوي", '1', 'L.E 25.00'],
+      ['Points redeemedنقاط مستبدلة', 'Points نقاط', '1', 'L.E 10.00'],
+    ]);
+    expect([...card.querySelectorAll('tfoot th')].map(text)).toEqual(["The day's discounts · إجمالي الخصومات", '4', 'L.E 335.00']);
+  });
+
+  it('shows no discounts card on a day with none', async () => {
+    const { el } = await render();
+    expect(el.querySelector('section.card.discounts')).toBeNull();
+  });
+
   it('shows the last snapshot in amber when the POS cannot be reached, and asks to link it when it is not', async () => {
     get.mockReturnValue(of(aDashboard({ status: 'Cached', message: 'The POS cannot be reached. Showing the last snapshot, from 12:58:10.' })));
     const { el, page, settle } = await render();

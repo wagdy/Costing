@@ -18,13 +18,15 @@ export type CostingTab =
   | 'Waste'
   | 'Financials'
   | 'Reports'
-  | 'CostSettings';
+  | 'CostSettings'
+  | 'Pos';
 
-// The sidebar's three groups.
+// The sidebar's groups: the POS's last, below Financials & admin.
 export const costingGroups = {
   catalog: { key: 'catalog', en: 'Catalog & production', ar: 'الأصناف والإنتاج' },
   operations: { key: 'operations', en: 'Operations & inventory', ar: 'التشغيل والمخزون' },
   finance: { key: 'finance', en: 'Financials & admin', ar: 'الماليات والإدارة' },
+  pos: { key: 'pos', en: 'POS', ar: 'نقطة البيع' },
 } as const;
 
 export interface CostingTabInfo {
@@ -63,7 +65,21 @@ export const costingTabs: readonly CostingTabInfo[] = [
   { tab: 'Financials', group: costingGroups.finance, path: 'financials', en: 'Financials', ar: 'الماليات', icon: 'account_balance_wallet', hint: { en: 'The safe, takings, suppliers owed, staff payments', ar: 'الخزنة والإيرادات ومديونيات الموردين ومدفوعات الموظفين' } },
   { tab: 'Reports', group: costingGroups.finance, path: 'reports', en: 'Reports', ar: 'التقارير', icon: 'insights', hint: { en: 'Spending, theoretical cost, variance, KPIs, break-even', ar: 'الإنفاق والتكلفة النظرية والانحراف والمؤشرات ونقطة التعادل' } },
   { tab: 'CostSettings', group: costingGroups.finance, path: 'settings', en: 'Cost settings', ar: 'إعدادات التكاليف', icon: 'tune', hint: { en: 'Targets, shared costs, monthly expenses', ar: 'المستهدفات والتكاليف المشتركة والمصروفات الشهرية' } },
+  // Its pages are listed in the sidebar one by one (posSections); here, as the Permissions page names it.
+  {
+    tab: 'Pos', group: costingGroups.pos, path: 'pos/discounts', en: 'POS', ar: 'نقطة البيع', icon: 'point_of_sale',
+    hint: { en: "The POS's named discounts, its staff and their PINs, what of the menu it shows", ar: 'خصومات نقطة البيع ومستخدمو الكاشير وظهور الأصناف' },
+  },
 ];
+
+// The POS group's pages, as the sidebar lists them: the day live from the POS for whoever reads the
+// reports; its discounts, staff and menu visibility for whoever has the POS tab.
+export const posSections = [
+  { tab: 'Reports', path: 'pos/live', en: 'Live daily sales', ar: 'المبيعات اللحظية', icon: 'monitoring', group: costingGroups.pos },
+  { tab: 'Pos', path: 'pos/discounts', en: 'POS Discounts', ar: 'خصومات نقطة البيع', icon: 'sell', group: costingGroups.pos },
+  { tab: 'Pos', path: 'pos/users', en: 'POS Users', ar: 'مستخدمو الكاشير', icon: 'badge', group: costingGroups.pos },
+  { tab: 'Pos', path: 'pos/menu-visibility', en: 'POS Menu Visibility', ar: 'ظهور أصناف الكاشير', icon: 'visibility', group: costingGroups.pos },
+] as const satisfies readonly { tab: CostingTab; path: string; en: string; ar: string; icon: string; group: typeof costingGroups.pos }[];
 
 export const allCostingTabs: readonly CostingTab[] = costingTabs.map((t) => t.tab);
 

@@ -26,6 +26,12 @@ public sealed class MenuCategory
     public string? NameAr { get; private set; }
     public int DisplayOrder { get; private set; }
 
+    // Shown on the POS (POS → Menu visibility): off, the category and every item in it are left off the
+    // POS's menu (GET api/integrations/pos/menu); the delivery app's menu is not changed by it.
+    public bool ShowOnPos { get; private set; } = true;
+
+    public void SetShowOnPos(bool show) => ShowOnPos = show;
+
     public void Rename(string name, string? nameAr)
     {
         Name = MenuText.Name(name, "the category");
@@ -78,6 +84,9 @@ public sealed class MenuItem
     public bool AddOnsSingleChoice { get; private set; }
 
     public void SetChannels(bool pos, bool delivery) => (AvailableInPos, AvailableInDelivery) = (pos, delivery);
+
+    // Shown on the POS (POS → Menu visibility): the POS channel alone, the delivery app's left as it is.
+    public void SetAvailableInPos(bool show) => AvailableInPos = show;
 
     public void SetAddOnRule(bool required, bool singleChoice) => (AddOnsRequired, AddOnsSingleChoice) = (required, singleChoice);
 

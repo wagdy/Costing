@@ -48,6 +48,8 @@ public class LiveSalesApiTests
 
     // A day at the till: 1,094.40 charged, 900 net, 500 in cash; ice (50) out of the drawer, vegetables
     // (300) on credit.
+    private static readonly Guid OwnerRule = Guid.NewGuid();
+
     private static PosLiveDay LiveSalesMathDay(DateOnly date) => new(
         date, DateTime.UtcNow, true, 1, 2, 230, new PosLiveSales(940, 40, 60, 3, 900, 60, 134.40m, 1094.40m, 8, 14, 136.80m, 12, 14),
         new PosLivePayments(500, 300, 0, 44.40m, 250, [new PosLivePlatform("Talabat", 2, 250, 20, 50, 200)], 300, 44.40m),
@@ -63,7 +65,8 @@ public class LiveSalesApiTests
         [
             new PosLivePaidOut(Guid.NewGuid(), DateTime.UtcNow, "13:05", "Ice", "Expense", 50, "Mona", null, null, true, 1),
             new PosLivePaidOut(Guid.NewGuid(), DateTime.UtcNow, "14:10", "Vegetables", "CreditInvoice", 300, "Mona", null, "Nile Farms", false, 1),
-        ], 0, 0, 50, 500, 500, 950));
+        ], 0, 0, 50, 500, 500, 950),
+        Discounts: [new PosLiveDiscount(OwnerRule, "Owner", "أونر", "Rule", 1, 30), new PosLiveDiscount(null, "Hospitality", null, "Manual", 1, 10)]);
 
     private static async Task<JsonElement> Json(HttpResponseMessage response)
     {
@@ -90,6 +93,10 @@ public class LiveSalesApiTests
 
         var live = await Json(await boss.GetAsync("/api/reports/live-daily?compare=true", Cancel));
         Assert.Equal("Live", live.GetProperty("status").GetString());
+        // The POS's discounts, by name: its named ones (POS → Discounts) and its cashiers' own.
+        var discounts = live.GetProperty("pos").GetProperty("discounts").EnumerateArray()
+            .Select(d => (d.GetProperty("name").GetString(), d.GetProperty("kind").GetString(), d.GetProperty("count").GetInt32(), d.GetProperty("amount").GetDecimal())).ToList();
+        Assert.Equal([("Owner", "Rule", 1, 30m), ("Hospitality", "Manual", 1, 10m)], discounts);
         var kpis = live.GetProperty("kpis");
         Assert.Equal((1094.40m, 900m, 134.40m, 60m), (kpis.GetProperty("grandTotal").GetDecimal(), kpis.GetProperty("netSales").GetDecimal(),
             kpis.GetProperty("vat").GetDecimal(), kpis.GetProperty("service").GetDecimal()));

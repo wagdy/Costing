@@ -77,7 +77,7 @@ public class CostingApiTests
         async Task<string[]> Tabs(HttpClient client) =>
             (await Json(await client.GetAsync("/api/auth/me", Cancel))).GetProperty("tabs").EnumerateArray().Select(t => t.GetString()!).ToArray();
 
-        Assert.Equal(14, (await Tabs(manager)).Length);
+        Assert.Equal(15, (await Tabs(manager)).Length);
         Assert.Equal(["Materials", "Production", "EndOfDay", "Purchases", "Counts", "Waste"], await Tabs(storekeeper));
 
         // The safe: the accountant's and a manager's; not the storekeeper's nor the cost controller's.

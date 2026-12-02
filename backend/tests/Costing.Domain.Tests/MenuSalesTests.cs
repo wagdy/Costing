@@ -72,7 +72,7 @@ public class MenuSalesTests
         Assert.False(CostingTabSet.DefaultFor(UserRole.Storekeeper).HasAny(CostingTabs.Financials | CostingTabs.Reports));
         Assert.True(CostingTabSet.DefaultFor(UserRole.Accountant).HasFlag(CostingTabs.Financials));
         Assert.True(CostingTabSet.DefaultFor(UserRole.CostController).HasFlag(CostingTabs.Recipes));
-        Assert.Equal(14, CostingTabSet.Each.Count);
+        Assert.Equal(15, CostingTabSet.Each.Count);
         // The intelligence reports: the cost controller's and the accountant's, never the storekeeper's.
         Assert.True(CostingTabSet.DefaultFor(UserRole.CostController).HasFlag(CostingTabs.Intelligence));
         Assert.True(CostingTabSet.DefaultFor(UserRole.Accountant).HasFlag(CostingTabs.Intelligence));

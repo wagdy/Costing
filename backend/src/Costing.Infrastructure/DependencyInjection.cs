@@ -62,6 +62,8 @@ public static class DependencyInjection
         // The menu, its sales, and the staff the safe pays.
         services.AddScoped<IMenuRepository, MenuRepository>();
         services.AddScoped<IComboOfferRepository, ComboOfferRepository>();
+        services.AddScoped<Domain.Pos.IPosDiscountRuleRepository, PosDiscountRuleRepository>();
+        services.AddScoped<Domain.Pos.IPosUserRepository, PosUserRepository>();
         services.AddScoped<Domain.FixedAssets.IFixedAssetRepository, FixedAssetRepository>();
         services.AddScoped<Domain.Purchases.IPurchaseOrderRepository, PurchaseOrderRepository>();
         services.AddScoped<Domain.Integrations.IPosLinkStore, PosLinkStore>();

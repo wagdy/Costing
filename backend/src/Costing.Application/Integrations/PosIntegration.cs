@@ -154,7 +154,10 @@ public sealed record PosMenuAddOnDto(string Code, string Name, string? NameAr, d
 public sealed record PosMenuDto(DateTime AtUtc, IReadOnlyList<PosMenuCategoryDto> Categories, IReadOnlyList<PosMenuItemDto> Items, IReadOnlyList<PosMenuAddOnDto> AddOns,
     IReadOnlyList<int>? DiscontinuedItemCodes = null, IReadOnlyList<string>? DiscontinuedAddOnCodes = null);
 
-public sealed record GetPosMenuQuery : IRequest<PosMenuDto>;
+// ForPos: the POS's own (GET api/integrations/pos/menu), without what POS → Menu visibility hides there:
+// a category not shown with every item in it, an item not shown (its POS channel off). The delivery
+// app's (GET api/integrations/menu) has every item, each with its channels.
+public sealed record GetPosMenuQuery(bool ForPos = false) : IRequest<PosMenuDto>;
 
 internal sealed class GetPosMenuHandler(IMenuRepository menu, IRecipeRepository recipes, Menu.IComboPrices comboPrices) : IRequestHandler<GetPosMenuQuery, PosMenuDto>
 {
@@ -163,7 +166,12 @@ internal sealed class GetPosMenuHandler(IMenuRepository menu, IRecipeRepository 
         var categories = await menu.GetCategoriesAsync(cancellationToken);
         var everyItem = await menu.GetItemsAsync(cancellationToken);
         var everyAddOn = await menu.GetAddOnsAsync(cancellationToken);
-        var items = everyItem.Where(i => !i.IsDeleted).OrderBy(i => i.Id).ToList();
+        var hidden = request.ForPos
+            ? categories.Where(c => !c.ShowOnPos).Select(c => c.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var items = everyItem.Where(i => !i.IsDeleted && (!request.ForPos || (i.AvailableInPos && !hidden.Contains(i.Category.Trim()))))
+            .OrderBy(i => i.Id).ToList();
+        categories = categories.Where(c => !hidden.Contains(c.Name.Trim())).ToList();
         var addOns = everyAddOn.Where(a => !a.IsDeleted).OrderBy(a => a.Id).ToList();
         var targets = items.SelectMany(i => i.Variants.Select(v => RecipeTarget.ForVariant(i.Id, v.Id)).Prepend(RecipeTarget.ForMenuItem(i.Id)))
             .Concat(addOns.Select(a => RecipeTarget.ForAddOn(a.Id))).ToList();

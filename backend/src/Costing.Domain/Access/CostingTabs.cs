@@ -55,8 +55,12 @@ public enum CostingTabs
     // sales report, handed in for the daily batch and the takings. Alone, it is a branch's only page.
     EndOfDay = 1 << 13,
 
+    // The restaurant's POS (نقطة البيع): its named discounts, its staff and their PINs, and which of the
+    // menu it shows, kept here for the POS to pull.
+    Pos = 1 << 14,
+
     All = Materials | ExpenseItems | Purchases | Financials | Waste | Counts | Recipes | Production | Menu | Sales | Reports | CostSettings
-        | Intelligence | EndOfDay,
+        | Intelligence | EndOfDay | Pos,
 }
 
 public static class CostingTabSet
@@ -67,6 +71,7 @@ public static class CostingTabSet
         CostingTabs.Materials, CostingTabs.Recipes, CostingTabs.Production, CostingTabs.Menu, CostingTabs.Intelligence, CostingTabs.Sales,
         CostingTabs.EndOfDay, CostingTabs.Purchases,
         CostingTabs.ExpenseItems, CostingTabs.Counts, CostingTabs.Waste, CostingTabs.Financials, CostingTabs.Reports, CostingTabs.CostSettings,
+        CostingTabs.Pos,
     ];
 
     // Each tab on its own, for the API: ["Materials", "Purchases"].

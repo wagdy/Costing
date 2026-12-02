@@ -135,3 +135,27 @@ internal sealed class ComboOfferRepository(CostingDbContext db) : IComboOfferRep
     public async Task<IReadOnlyList<ComboOffer>> GetUsingRecipeAsync(Guid recipeId, CancellationToken cancellationToken = default) =>
         await db.ComboOffers.Where(c => c.DeletedAtUtc == null && c.Items.Any(i => i.RecipeId == recipeId)).ToListAsync(cancellationToken);
 }
+
+internal sealed class PosDiscountRuleRepository(CostingDbContext db) : Domain.Pos.IPosDiscountRuleRepository
+{
+    public Task<Domain.Pos.PosDiscountRule?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
+        db.PosDiscountRules.SingleOrDefaultAsync(r => r.Id == id, cancellationToken);
+
+    public void Add(Domain.Pos.PosDiscountRule aggregate) => db.PosDiscountRules.Add(aggregate);
+
+    public void Remove(Domain.Pos.PosDiscountRule rule) => db.PosDiscountRules.Remove(rule);
+
+    public async Task<IReadOnlyList<Domain.Pos.PosDiscountRule>> GetAllAsync(CancellationToken cancellationToken = default) =>
+        await db.PosDiscountRules.OrderBy(r => r.SortOrder).ThenBy(r => r.Code).ToListAsync(cancellationToken);
+}
+
+internal sealed class PosUserRepository(CostingDbContext db) : Domain.Pos.IPosUserRepository
+{
+    public Task<Domain.Pos.PosUser?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
+        db.PosUsers.SingleOrDefaultAsync(u => u.Id == id, cancellationToken);
+
+    public void Add(Domain.Pos.PosUser aggregate) => db.PosUsers.Add(aggregate);
+
+    public async Task<IReadOnlyList<Domain.Pos.PosUser>> GetAllAsync(CancellationToken cancellationToken = default) =>
+        await db.PosUsers.OrderBy(u => u.Name).ToListAsync(cancellationToken);
+}

@@ -118,11 +118,14 @@ describe('a user’s sections', () => {
     const { el, page } = await render(samir);
 
     const options = [...el.querySelectorAll('.tab-option')];
-    expect(options).toHaveLength(14);
+    expect(options).toHaveLength(15);
     expect(options.map((o) => o.getAttribute('data-tab'))).toEqual([
       'Materials', 'Recipes', 'Production', 'Menu', 'Intelligence', 'Sales', 'EndOfDay', 'Purchases', 'ExpenseItems', 'Counts', 'Waste', 'Financials',
-      'Reports', 'CostSettings',
+      'Reports', 'CostSettings', 'Pos',
     ]);
+    // The POS section (its discounts, staff and menu visibility), a manager's to give.
+    expect(text(options[14].querySelector('.name')!)).toBe('POS نقطة البيع');
+    expect(options[14].querySelector('input')!.checked).toBe(false);
     expect(text(options[9].querySelector('.name')!)).toBe('Stock counts الجرد');
     expect(text(options[9].querySelector('.hint')!)).toBe('Counts, drafted and posted · الجرد مسودة ثم ترحيل');
     expect(options[9].querySelector('input')!.checked).toBe(true);
