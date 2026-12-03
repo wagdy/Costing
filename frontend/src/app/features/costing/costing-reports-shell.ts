@@ -18,7 +18,6 @@ import { SubNav, SubNavTab } from '../shared/sub-nav';
 export class CostingReportsShell {
   private readonly access = inject(CostingAccess);
   private readonly all: SubNavTab[] = [
-    { path: 'live', icon: 'monitoring', en: 'Live daily sales', ar: 'المبيعات اللحظية' },
     { path: 'spending', icon: 'pie_chart', en: 'Spending analysis', ar: 'تحليل الإنفاق' },
     { path: 'treasury', icon: 'account_balance', en: 'Safe & treasury', ar: 'تحليل الخزنة والتدفقات النقدية' },
     { path: 'theoretical', icon: 'calculate', en: 'Theoretical cost', ar: 'التكلفة النظرية' },
