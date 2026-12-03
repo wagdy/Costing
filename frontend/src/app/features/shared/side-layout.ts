@@ -1,9 +1,10 @@
 import { A11yModule } from '@angular/cdk/a11y';
 import { BreakpointObserver } from '@angular/cdk/layout';
-import { Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
+import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, NavigationEnd, Router, RouterLink, RouterLinkActive } from '@angular/router';
 import { filter, map } from 'rxjs';
 
@@ -37,7 +38,7 @@ export interface SideSection {
 // Escape or the backdrop closes it, and Tab stays in it while open. Costing & Financials'.
 @Component({
   selector: 'app-side-layout',
-  imports: [A11yModule, MatButtonModule, MatIconModule, RouterLink, RouterLinkActive],
+  imports: [A11yModule, MatButtonModule, MatIconModule, MatTooltipModule, RouterLink, RouterLinkActive],
   template: `
     <div class="side-layout">
       <div class="mobile-bar no-print">
@@ -72,6 +73,7 @@ export interface SideSection {
         id="side-sections"
         class="side no-print"
         [class.open]="menuOpen()"
+        [style.--side-sticky-top]="stickyTop()"
         [cdkTrapFocus]="menuOpen()"
         [attr.role]="menuOpen() ? 'dialog' : null"
         [attr.aria-modal]="menuOpen() || null"
@@ -89,7 +91,16 @@ export interface SideSection {
                 <span>{{ section.group.en }}</span><span class="group-ar" lang="ar">{{ section.group.ar }}</span>
               </p>
             }
-            <a class="side-link" [routerLink]="section.path" routerLinkActive="active" ariaCurrentWhenActive="page">
+            <a
+              class="side-link"
+              [routerLink]="section.path"
+              routerLinkActive="active"
+              ariaCurrentWhenActive="page"
+              [matTooltip]="section.en + ' · ' + section.ar"
+              matTooltipPosition="after"
+              [matTooltipShowDelay]="500"
+              [matTooltipDisabled]="compact()"
+            >
               <mat-icon>{{ section.icon }}</mat-icon>
               <span class="label"><span class="en">{{ section.en }}</span><span class="sub" lang="ar">{{ section.ar }}</span></span>
               @if (section.count) {
@@ -105,11 +116,12 @@ export interface SideSection {
   `,
   styles: `
     // The shell's sticky bar above this (--app-sticky-top): the sidebar and the
-    // phone's bar stay in view under it.
+    // phone's bar stay in view under it. The sidebar scales smoothly with desktop width
+    // so bilingual labels breathe without crowding tables or toolbars.
     .side-layout {
       display: grid;
-      grid-template-columns: 272px minmax(0, 1fr);
-      gap: 20px;
+      grid-template-columns: clamp(268px, 23vw, 320px) minmax(0, 1fr);
+      gap: clamp(16px, 1.8vw, 24px);
       align-items: start;
     }
     .body {
@@ -120,36 +132,39 @@ export interface SideSection {
       display: none;
     }
 
+    // Desktop: never trapped inside a cramped nested scroll box. When the list fits in the
+    // viewport it sticks right below the top bar; when taller, --side-sticky-top shifts
+    // negatively so scrolling the page smoothly brings the bottom sections into view.
     .side {
       position: sticky;
-      top: calc(var(--app-sticky-top, 0px) + 16px);
-      max-height: calc(100dvh - var(--app-sticky-top, 0px) - 32px);
-      overflow-y: auto;
-      overscroll-behavior: contain;
+      top: var(--side-sticky-top, calc(var(--app-sticky-top, 0px) + 12px));
       padding: 10px;
       box-sizing: border-box;
-      border-radius: 18px;
+      border-radius: 16px;
       background: var(--mat-sys-surface-container-lowest);
       border: 1px solid color-mix(in srgb, var(--mat-sys-outline-variant) 70%, transparent);
       box-shadow:
         0 1px 2px rgb(15 23 42 / 4%),
-        0 10px 28px -14px rgb(15 23 42 / 18%);
+        0 10px 28px -14px rgb(15 23 42 / 14%);
     }
     .side-head {
       display: flex;
       align-items: flex-start;
       gap: 8px;
-      padding: 4px 8px 10px;
-      margin-bottom: 2px;
+      padding: 2px 8px 8px;
+      margin-bottom: 4px;
       border-bottom: 1px solid color-mix(in srgb, var(--mat-sys-outline-variant) 70%, transparent);
 
       h1 {
         display: grid;
-        gap: 2px;
+        gap: 1px;
         margin: 0;
+        min-width: 0;
         font: var(--mat-sys-title-medium);
+        font-size: 15px;
         font-weight: 650;
         letter-spacing: -0.01em;
+        line-height: 1.25;
       }
     }
     nav {
@@ -160,11 +175,13 @@ export interface SideSection {
     // A group's name above its first section, a hairline over it from the second group on.
     .group {
       display: flex;
+      flex-wrap: wrap;
       align-items: baseline;
       justify-content: space-between;
-      gap: 8px;
-      margin: 8px 0 2px;
-      padding: 8px 10px 2px;
+      column-gap: 8px;
+      row-gap: 1px;
+      margin: 6px 0 2px;
+      padding: 7px 8px 2px;
       border-top: 1px solid var(--app-slate-200, #e2e8f0);
       color: var(--app-slate-400, #94a3b8);
       font: var(--mat-sys-label-small);
@@ -172,17 +189,17 @@ export interface SideSection {
       font-weight: 650;
       letter-spacing: 0.03em;
       text-transform: uppercase;
-      white-space: nowrap;
+      line-height: 1.3;
 
       > span {
-        overflow: hidden;
-        text-overflow: ellipsis;
+        min-width: 0;
+        overflow-wrap: break-word;
       }
 
       &.first {
         margin-top: 0;
         border-top: 0;
-        padding-top: 4px;
+        padding-top: 2px;
       }
       .group-ar {
         unicode-bidi: isolate;
@@ -192,15 +209,16 @@ export interface SideSection {
       }
     }
 
-    // A section on one line: its icon, its name, its Arabic quietly at the end, and what waits
-    // there. The one open is tinted indigo, with a bar on its start side; the rest are slate.
+    // A section: icon, English name, Arabic quietly at the end (wrapping cleanly onto a second
+    // line for long bilingual pairs so neither language is ever clipped). Active is tinted indigo
+    // with a bar on its start side; the rest are slate.
     .side-link {
       position: relative;
       display: flex;
       align-items: center;
-      gap: 10px;
-      min-height: 36px;
-      padding: 4px 10px;
+      gap: 9px;
+      min-height: 32px;
+      padding: 5px 10px;
       border-radius: 10px;
       color: var(--app-slate-600, #475569);
       text-decoration: none;
@@ -210,9 +228,9 @@ export interface SideSection {
 
       mat-icon {
         flex: none;
-        width: 20px;
-        height: 20px;
-        font-size: 20px;
+        width: 19px;
+        height: 19px;
+        font-size: 19px;
         color: var(--app-slate-500, #64748b);
         transition:
           transform 150ms ease,
@@ -241,11 +259,14 @@ export interface SideSection {
         .en {
           font-weight: 650;
         }
+        .sub {
+          opacity: 0.86;
+        }
         &::before {
           content: '';
           position: absolute;
           inset-inline-start: 0;
-          inset-block: 8px;
+          inset-block: 6px;
           width: 3px;
           border-start-end-radius: 3px;
           border-end-end-radius: 3px;
@@ -255,44 +276,51 @@ export interface SideSection {
     }
     .label {
       display: flex;
-      flex: 1;
+      flex: 1 1 auto;
+      flex-wrap: wrap;
       align-items: baseline;
       justify-content: space-between;
-      gap: 8px;
+      column-gap: 8px;
+      row-gap: 1px;
       min-width: 0;
-      line-height: 1.25;
+      line-height: 1.28;
 
-      // The English whole; the Arabic gives way to it, cut short when the two do not fit.
+      // Both languages stay readable: short pairs sit side by side on one line, while long
+      // labels like Material & demand intelligence wrap cleanly without horizontal clipping.
       .en {
-        flex: none;
-        white-space: nowrap;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
         font: var(--mat-sys-label-large);
-        font-size: 14px;
+        font-size: 13.5px;
+        line-height: 1.3;
+        overflow-wrap: break-word;
       }
     }
-    // The Arabic at the end of the line, isolated so it never reorders the words around it.
+    // The Arabic at the end of the line (or neatly beneath the English when wrapped), isolated so
+    // it never reorders the words around it.
     .sub {
+      flex: 0 1 auto;
       min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      max-width: 100%;
+      white-space: normal;
+      overflow-wrap: break-word;
       unicode-bidi: isolate;
       font: var(--mat-sys-body-small);
-      font-size: 12px;
-      opacity: 0.7;
-    }
-    .side-head .sub {
-      white-space: normal;
+      font-size: 11.5px;
+      line-height: 1.3;
+      opacity: 0.72;
     }
     .count {
-      margin-inline-start: auto;
-      min-width: 22px;
-      padding: 0 7px;
+      flex: none;
+      margin-inline-start: 4px;
+      min-width: 20px;
+      padding: 0 6px;
       box-sizing: border-box;
       border-radius: 999px;
       font: var(--mat-sys-label-small);
       font-weight: 700;
-      line-height: 22px;
+      line-height: 20px;
       text-align: center;
       background: var(--app-warn);
       color: #000;
@@ -306,13 +334,13 @@ export interface SideSection {
       // The tab open, under the shell's bar; the menu button opens the rest.
       .mobile-bar {
         position: sticky;
-        top: var(--app-sticky-top, 0px);
+        top: calc(var(--app-sticky-top, 0px) + 4px);
         z-index: 5;
         display: flex;
         align-items: center;
         gap: 8px;
         margin: 0 0 12px;
-        padding-block: 4px;
+        padding-block: 6px;
         padding-inline: 4px 14px;
         border-radius: 16px;
         background: color-mix(in srgb, var(--mat-sys-surface-container-lowest) 90%, transparent);
@@ -322,6 +350,7 @@ export interface SideSection {
       }
       .menu {
         position: relative;
+        flex: none;
       }
       .dot {
         position: absolute;
@@ -334,14 +363,22 @@ export interface SideSection {
         box-shadow: 0 0 0 2px var(--mat-sys-surface-container-lowest);
       }
       .current-icon {
+        flex: none;
         color: var(--mat-sys-primary);
       }
       .current {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: 6px;
         min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
         font: var(--mat-sys-title-small);
+        line-height: 1.3;
+        overflow-wrap: break-word;
+
+        .inline-ar {
+          margin-left: 0;
+        }
       }
 
       .backdrop {
@@ -357,13 +394,17 @@ export interface SideSection {
         position: fixed;
         top: 0;
         bottom: 0;
-        inset-inline-start: calc(-1 * min(304px, 86vw) - 24px);
+        inset-inline-start: calc(-1 * min(340px, 88vw) - 24px);
         z-index: 41;
-        width: min(304px, 86vw);
-        max-height: none;
+        width: min(340px, 88vw);
+        max-height: 100dvh;
+        overflow-y: auto;
+        overflow-x: hidden;
+        overscroll-behavior: contain;
+        padding: 12px;
         border-radius: 0;
-        border-start-end-radius: 24px;
-        border-end-end-radius: 24px;
+        border-start-end-radius: 20px;
+        border-end-end-radius: 20px;
         box-shadow: 0 24px 48px -12px rgb(15 23 42 / 35%);
         visibility: hidden;
         transition:
@@ -378,6 +419,7 @@ export interface SideSection {
       }
       .close {
         display: inline-flex;
+        flex: none;
         margin-block: -6px;
         margin-inline: auto -6px;
       }
@@ -428,10 +470,12 @@ export class SideLayout {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
 
   protected readonly menuOpen = signal(false);
+  protected readonly stickyTop = signal<string | null>(null);
   protected readonly waiting = computed(() => this.sections().some((s) => (s.count ?? 0) > 0));
-  private readonly compact = toSignal(
+  protected readonly compact = toSignal(
     inject(BreakpointObserver)
       .observe(Compact)
       .pipe(map((state) => state.matches)),
@@ -467,6 +511,49 @@ export class SideLayout {
       this.compact();
       untracked(() => this.menuOpen.set(false));
     });
+
+    // Recompute the desktop sticky offset whenever sections or viewport mode change.
+    effect(() => {
+      this.sections();
+      this.compact();
+      afterNextRender(() => this.syncStickyTop(), { injector: this.injector });
+    });
+
+    afterNextRender(() => {
+      const sideEl = this.side().nativeElement;
+      const update = () => this.syncStickyTop();
+      if (typeof ResizeObserver !== 'undefined') {
+        const observer = new ResizeObserver(update);
+        observer.observe(sideEl);
+        this.destroyRef.onDestroy(() => observer.disconnect());
+      }
+      if (typeof window !== 'undefined') {
+        window.addEventListener('resize', update, { passive: true });
+        this.destroyRef.onDestroy(() => window.removeEventListener('resize', update));
+      }
+      update();
+    });
+  }
+
+  // Keep the desktop sidebar pinned below the top bar when it fits in the viewport; when taller,
+  // allow a negative sticky offset so scrolling the page smoothly exposes the lower sections
+  // without trapping the user inside a cramped inner scroll box.
+  private syncStickyTop(): void {
+    if (this.compact() || typeof window === 'undefined') {
+      this.stickyTop.set(null);
+      return;
+    }
+    const sideEl = this.side().nativeElement;
+    const sideHeight = sideEl.offsetHeight;
+    if (!sideHeight) {
+      this.stickyTop.set(null);
+      return;
+    }
+    const barTop = parseFloat(getComputedStyle(sideEl).getPropertyValue('--app-sticky-top')) || 64;
+    const topGap = barTop + 12;
+    const bottomGap = 16;
+    const offset = Math.min(topGap, window.innerHeight - sideHeight - bottomGap);
+    this.stickyTop.set(`${Math.round(offset)}px`);
   }
 
   // Open, the section open has the focus (or the first), and Tab stays in the drawer.

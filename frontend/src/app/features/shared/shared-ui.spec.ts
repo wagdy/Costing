@@ -74,10 +74,12 @@ describe('the sidebar in groups', () => {
   it('names each group above its first section, a section on one line with its Arabic at the end', async () => {
     const catalog = { key: 'catalog', en: 'Catalog & production', ar: 'الأصناف والإنتاج' };
     const finance = { key: 'finance', en: 'Financials & admin', ar: 'الماليات والإدارة' };
+    const pos = { key: 'pos', en: 'POS', ar: 'نقطة البيع' };
     const sections: SideSection[] = [
       { path: 'materials', en: 'Raw materials', ar: 'الخامات', icon: 'inventory', group: catalog },
-      { path: 'recipes', en: 'Recipes', ar: 'الوصفات', icon: 'menu_book', group: catalog },
+      { path: 'intelligence', en: 'Material & demand intelligence', ar: 'تحليلات الخامات والطلبيات', icon: 'query_stats', group: catalog },
       { path: 'financials', en: 'Financials', ar: 'الماليات', icon: 'account_balance_wallet', group: finance },
+      { path: 'pos/live', en: 'Live daily sales', ar: 'المبيعات اللحظية', icon: 'monitoring', group: pos },
     ];
     TestBed.configureTestingModule({ providers: [provideRouter([])] });
     const fixture = TestBed.createComponent(SideLayout);
@@ -89,9 +91,44 @@ describe('the sidebar in groups', () => {
     const el = fixture.nativeElement as HTMLElement;
 
     const nav = [...el.querySelector('nav')!.children].map((c) => (c.classList.contains('group') ? `[${text(c)}]` : text(c.querySelector('.en')!)));
-    expect(nav).toEqual(['[Catalog & productionالأصناف والإنتاج]', 'Raw materials', 'Recipes', '[Financials & adminالماليات والإدارة]', 'Financials']);
+    expect(nav).toEqual([
+      '[Catalog & productionالأصناف والإنتاج]',
+      'Raw materials',
+      'Material & demand intelligence',
+      '[Financials & adminالماليات والإدارة]',
+      'Financials',
+      '[POSنقطة البيع]',
+      'Live daily sales',
+    ]);
     expect(el.querySelector('.group')!.classList).toContain('first');
-    expect(text(el.querySelector('.side-link .sub')!)).toBe('الخامات');
+    const subs = [...el.querySelectorAll('.side-link .sub')].map(text);
+    expect(subs).toEqual(['الخامات', 'تحليلات الخامات والطلبيات', 'الماليات', 'المبيعات اللحظية']);
+  });
+
+  it('pins the desktop sidebar below the top bar when it fits and shifts its sticky offset when taller than the viewport', async () => {
+    const sections: SideSection[] = [{ path: 'materials', en: 'Raw materials', ar: 'الخامات', icon: 'inventory' }];
+    TestBed.configureTestingModule({ providers: [provideRouter([])] });
+    const fixture = TestBed.createComponent(SideLayout);
+    fixture.componentRef.setInput('titleEn', 'Costing & Financials');
+    fixture.componentRef.setInput('titleAr', 'التكاليف والماليات');
+    fixture.componentRef.setInput('sections', sections);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const side = fixture.nativeElement.querySelector('aside.side') as HTMLElement;
+    const comp = fixture.componentInstance as unknown as { syncStickyTop: () => void; stickyTop: () => string | null };
+    const origInnerHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+    Object.defineProperty(side, 'offsetHeight', { configurable: true, value: 500 });
+    comp.syncStickyTop();
+    expect(comp.stickyTop()).toBe('76px');
+
+    Object.defineProperty(side, 'offsetHeight', { configurable: true, value: 920 });
+    comp.syncStickyTop();
+    expect(comp.stickyTop()).toBe('-136px');
+
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight });
   });
 });
 

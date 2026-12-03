@@ -19,7 +19,7 @@
   top: 0;
   z-index: 10;
   gap: 8px;
-  padding-inline: 16px;
+  padding-inline: clamp(14px, 1.5vw, 24px);
   background: color-mix(in srgb, var(--mat-sys-surface-container-lowest) 86%, transparent);
   backdrop-filter: saturate(1.4) blur(12px);
   color: var(--mat-sys-on-surface);
@@ -143,7 +143,7 @@ nav {
 
 // What waits for a manager, beside Approvals.
 .count {
-  margin-left: 6px;
+  margin-inline-start: 6px;
   min-width: 20px;
   padding: 0 6px;
   border-radius: 999px;
@@ -216,10 +216,10 @@ nav {
 
 .content {
   flex: 1;
-  padding: 16px;
+  padding: 16px clamp(14px, 1.5vw, 24px) 28px;
   box-sizing: border-box;
   width: 100%;
-  max-width: 1600px;
+  max-width: 1920px;
   margin: 0 auto;
 }
 
@@ -265,7 +265,7 @@ nav {
   }
 
   .content {
-    padding: 8px;
+    padding: 8px 10px 20px;
   }
 }
 
@@ -274,7 +274,7 @@ nav {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: 8px;
+  margin-inline-end: 8px;
   max-width: 220px;
 
   .branch-name {
