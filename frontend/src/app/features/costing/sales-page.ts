@@ -1,5 +1,5 @@
-import { DatePipe } from '@angular/common';
-import { Component, computed, inject, input, signal } from '@angular/core';
+import { DatePipe, DecimalPipe } from '@angular/common';
+import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
@@ -7,142 +7,1008 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
-import { MenuSalesApi, SalesReceipt, SalesReport } from '../../core/costing/menu-sales.api';
+import {
+  BranchSalesAnalytics,
+  CategorySalesAnalytics,
+  CategorySalesRow,
+  ItemSalesAnalytics,
+  ItemSalesRow,
+  MenuSalesApi,
+  SalesOverviewAnalytics,
+  SalesQuadrant,
+  SalesReceipt,
+  SalesReport,
+} from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
-import { bindViewState, setMemory, strParam } from '../../core/navigation/view-state';
+import { bindViewState, boolParam, enumParam, nullableNumParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
+import { saveBlob } from '../../core/ui/save-blob';
+import { debounced } from '../shared/debounced';
+import { FilterOption, FilterSelect } from '../shared/filter-select';
+import { SearchField } from '../shared/search-field';
+import { SortOption, SortState } from '../shared/smart-search';
+import { SortControl } from '../shared/sort-control';
 import { Approvals } from './approvals';
 import { DailySalesDialog, DailySalesDialogData, DailySalesImportDialog } from './daily-sales-dialogs';
-import { InfoTip } from './info-tip';
 import { BusinessDay } from './financials';
+import { InfoTip } from './info-tip';
+import { SalesBranchTrendChart, SalesCategoryBarChart, SalesMatrixChart, quadrantMeta } from './sales-charts';
+import { SalesDayDrawer } from './sales-day-drawer';
+import { PieSlice, SpendingPie } from './spending-pie';
 
-// How many of a day's items show before "more".
-const shownLines = 6;
+type SalesTab = 'daily' | 'categories' | 'items' | 'branches';
+type DatePreset = 'today' | '7d' | '30d' | 'month';
+type ItemSortKey = 'revenue' | 'qty' | 'margin' | 'unitMargin' | 'foodCost' | 'trend' | 'name';
 
-// Sales (المبيعات): what each day sold, for its stock and its food cost only. A day's sales summary,
-// each item and how many, entered by hand or imported from the day's sheet; each item takes its
-// stock by its recipe as it is recorded, and the theoretical cost and the variance read it at the
-// menu's prices. The day's money is its takings, on Financials. A day entered by mistake is voided,
-// by a manager or on their approval, its stock all put back, and entered again.
+const itemSorts: SortOption<ItemSortKey>[] = [
+  { key: 'revenue', en: 'Revenue', ar: 'الإيراد', descending: true },
+  { key: 'margin', en: 'Total margin', ar: 'إجمالي الهامش', descending: true },
+  { key: 'qty', en: 'Qty sold', ar: 'الكمية المباعة', descending: true },
+  { key: 'foodCost', en: 'Food cost %', ar: 'نسبة التكلفة', descending: true },
+  { key: 'unitMargin', en: 'Unit margin', ar: 'هامش الوحدة', descending: true },
+  { key: 'trend', en: 'Trend %', ar: 'النمو', descending: true },
+  { key: 'name', en: 'Name', ar: 'الاسم' },
+];
+
+const previewLinesCount = 3;
+
+function shiftIso(iso: string, days: number): string {
+  const d = new Date(`${iso}T12:00:00`);
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function firstOfMonthIso(iso: string): string {
+  return `${iso.slice(0, 8)}01`;
+}
+
+function csvCell(value: unknown): string {
+  const s = value === null || value === undefined ? '' : String(value);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+// Sales Intelligence Hub (مركز ذكاء المبيعات): executive sales analytics across days, categories,
+// menu items (ABC + Kasavana-Smith Menu Engineering), and branches, while preserving daily sales
+// entry, Excel/POS import, and void approval workflows.
 @Component({
   selector: 'app-sales-page',
-  imports: [DatePipe, FormsModule, InfoTip, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatProgressBarModule, MatTooltipModule, MoneyPipe],
+  imports: [
+    DatePipe,
+    DecimalPipe,
+    FilterSelect,
+    FormsModule,
+    InfoTip,
+    MatButtonModule,
+    MatFormFieldModule,
+    MatIconModule,
+    MatInputModule,
+    MatProgressBarModule,
+    MatSelectModule,
+    MatTooltipModule,
+    MoneyPipe,
+    SalesBranchTrendChart,
+    SalesCategoryBarChart,
+    SalesDayDrawer,
+    SalesMatrixChart,
+    SearchField,
+    SortControl,
+    SpendingPie,
+  ],
   template: `
-    <div class="toolbar no-print">
-      <mat-form-field subscriptSizing="dynamic" class="day">
-        <mat-label>From · من</mat-label>
-        <input matInput type="date" [ngModel]="from()" (ngModelChange)="pick($event, to())" aria-label="From" />
-      </mat-form-field>
-      <mat-form-field subscriptSizing="dynamic" class="day">
-        <mat-label>To · إلى</mat-label>
-        <input matInput type="date" [ngModel]="to()" (ngModelChange)="pick(from(), $event)" aria-label="To" />
-      </mat-form-field>
+    <!-- Unified Top Toolbar -->
+    <div class="toolbar hub-toolbar no-print">
+      <div class="date-controls">
+        <mat-form-field subscriptSizing="dynamic" class="day">
+          <mat-label>From · من</mat-label>
+          <input matInput type="date" [ngModel]="from()" (ngModelChange)="pick($event, to())" aria-label="From" />
+        </mat-form-field>
+        <mat-form-field subscriptSizing="dynamic" class="day">
+          <mat-label>To · إلى</mat-label>
+          <input matInput type="date" [ngModel]="to()" (ngModelChange)="pick(from(), $event)" aria-label="To" />
+        </mat-form-field>
+        <div class="presets" role="group" aria-label="Quick date presets">
+          <button type="button" class="preset" [class.on]="activePreset() === 'today'" (click)="applyPreset('today')">Today · اليوم</button>
+          <button type="button" class="preset" [class.on]="activePreset() === '7d'" (click)="applyPreset('7d')">7D · ٧ أيام</button>
+          <button type="button" class="preset" [class.on]="activePreset() === '30d'" (click)="applyPreset('30d')">30D · ٣٠ يوم</button>
+          <button type="button" class="preset" [class.on]="activePreset() === 'month'" (click)="applyPreset('month')">This Month · الشهر</button>
+        </div>
+        @if (overview()?.branchScope?.canChooseBranch) {
+          <mat-form-field subscriptSizing="dynamic" class="branch-select">
+            <mat-label>Branch · الفرع</mat-label>
+            <mat-select [ngModel]="branchId()" (ngModelChange)="selectBranch($event)" aria-label="Branch">
+              <mat-option value="">All branches · كل الفروع</mat-option>
+              @for (b of overview()!.branchScope.branches; track b.id) {
+                <mat-option [value]="b.id">{{ b.name }}@if (b.nameAr) { · {{ b.nameAr }} }</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        }
+      </div>
+
       <span class="spacer"></span>
-      @if (canChange) {
-        <button mat-stroked-button (click)="importDay()"><mat-icon>upload_file</mat-icon> Import sales <span class="inline-ar">استيراد المبيعات</span></button>
-        <app-info-tip tip="bulkSalesImport" />
-        <button mat-flat-button (click)="enterDay()"><mat-icon>add</mat-icon> Daily sales summary <span class="inline-ar">ملخص المبيعات اليومية</span></button>
-      }
+
+      <div class="actions">
+        <button mat-stroked-button type="button" (click)="exportCsv()" [disabled]="!canExport()" class="export-btn">
+          <mat-icon>download</mat-icon> Export CSV <span class="inline-ar">تصدير</span>
+        </button>
+        @if (canChange) {
+          <button mat-stroked-button type="button" (click)="importDay()">
+            <mat-icon>upload_file</mat-icon> Import sales <span class="inline-ar">استيراد المبيعات</span>
+          </button>
+          <app-info-tip tip="bulkSalesImport" />
+          <button mat-flat-button type="button" (click)="enterDay()">
+            <mat-icon>add</mat-icon> Daily sales summary <span class="inline-ar">ملخص المبيعات اليومية</span>
+          </button>
+        }
+      </div>
     </div>
 
     @if (loading()) {
       <mat-progress-bar mode="indeterminate" />
-    } @else if (error(); as message) {
+    }
+    @if (error(); as message) {
       <p class="error">{{ message }}</p>
-    } @else if (report(); as r) {
-      <div class="tiles">
-        <div class="tile key">
-          <span class="label">Days entered · الأيام المسجلة</span>
-          <strong>{{ days() }}</strong>
-        </div>
-        <div class="tile">
-          <span class="label">Items sold · الكميات المباعة</span>
-          <strong>{{ r.totals.items }}</strong>
-        </div>
-        <div class="tile">
-          <span class="label">At menu prices · بأسعار المنيو</span>
-          <strong>{{ r.totals.subtotal | money }}</strong>
-          <small class="muted">before tax: for the food cost</small>
-        </div>
-      </div>
-
-      <div class="table-wrap">
-        <table class="grid" aria-label="Sales">
-          <thead>
-            <tr>
-              <th>Day<span class="ar">اليوم</span></th>
-              <th>Items sold<span class="ar">الأصناف المباعة</span></th>
-              <th class="num">Quantity<span class="ar">الكمية</span></th>
-              <th class="num">At menu prices<span class="ar">بأسعار المنيو</span></th>
-              <th><span class="visually-hidden">Actions</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (s of r.receipts; track s.id) {
-              <tr [class.voided]="s.voidedAtUtc" [class.focused]="s.id === receipt()" [attr.id]="'sale-' + s.id">
-                <td class="nowrap">
-                  <strong>{{ s.businessDate | date: 'EEE d MMM' }}</strong>
-                  <div class="muted small">
-                    {{ s.source === 'DailySummary' ? 'Daily summary' : s.reference ? 'Bill ' + s.reference : 'Bill' }} · {{ s.enteredBy }}
-                  </div>
-                  @if (s.voidedAtUtc) {
-                    <span class="tag bad">Voided<span class="ar">ملغاة</span></span>
-                  } @else if (approvals.pendingFor(s.id)) {
-                    <span class="pending-badge">Void requested<span class="ar">طلب إلغاء</span></span>
-                  }
-                </td>
-                <td>
-                  @for (l of linesOf(s); track l.publicId) {
-                    <div class="small line" [class.off]="!l.onBill">
-                      {{ l.quantity }} × {{ l.menuItemName }}{{ l.variantName ? ' (' + l.variantName + ')' : '' }}
-                    </div>
-                  }
-                  @if (s.lines.length > shownLines) {
-                    <button mat-button class="more" (click)="toggle(s.id)">
-                      {{ open().has(s.id) ? 'Fewer' : '+' + (s.lines.length - shownLines) + ' more' }}
-                    </button>
-                  }
-                </td>
-                <td class="num">{{ quantityOf(s) }}</td>
-                <td class="num">{{ s.subtotal | money }}</td>
-                <td class="num actions">
-                  @if (canChange && !s.voidedAtUtc && !approvals.pendingFor(s.id)) {
-                    <button mat-icon-button (click)="voidSale(s)" [attr.aria-label]="'Void the sales of ' + s.businessDate" matTooltip="Void · إلغاء">
-                      <mat-icon>undo</mat-icon>
-                    </button>
-                  }
-                </td>
-              </tr>
-            } @empty {
-              <tr>
-                <td colspan="5" class="empty">
-                  No sales in these days. Enter a day's sales summary, or import the day's sheet.
-                  <span class="note-ar" lang="ar" dir="rtl">لا توجد مبيعات في هذه الأيام. أدخل ملخص مبيعات اليوم أو استورد ملف اليوم.</span>
-                </td>
-              </tr>
+    } @else {
+      <!-- 5 Executive KPI Cards -->
+      <section class="kpi-grid" aria-label="Sales overview key indicators">
+        <article class="kpi-card primary">
+          <div class="kpi-head">
+            <span class="kpi-label">Total Sales <span class="inline-ar">إجمالي المبيعات</span></span>
+            @if (overview()?.revenueDeltaPercent !== null && overview()?.revenueDeltaPercent !== undefined) {
+              @let d = overview()!.revenueDeltaPercent!;
+              <span class="delta" [class.up]="d > 0" [class.down]="d < 0">{{ formatDelta(d) }}</span>
             }
-          </tbody>
-        </table>
-      </div>
+          </div>
+          <strong>{{ kpiTotalSales() | money }}</strong>
+          <div class="kpi-foot">
+            <span class="muted">At menu prices · بأسعار المنيو</span>
+            @if ((overview()?.voided?.count ?? 0) > 0) {
+              <span class="void-pill">{{ overview()!.voided.count }} voided ({{ overview()!.voided.value | money: 0 }})</span>
+            }
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">Items Sold <span class="inline-ar">الأصناف المباعة</span></span>
+            @if (overview()?.itemsDeltaPercent !== null && overview()?.itemsDeltaPercent !== undefined) {
+              @let d = overview()!.itemsDeltaPercent!;
+              <span class="delta" [class.up]="d > 0" [class.down]="d < 0">{{ formatDelta(d) }}</span>
+            }
+          </div>
+          <strong>{{ kpiItemsSold() | number: '1.0-0' }}</strong>
+          <div class="kpi-foot">
+            <span class="muted">{{ kpiActiveDays() }} active {{ kpiActiveDays() === 1 ? 'day' : 'days' }} · أيام نشطة</span>
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">Daily Average <span class="inline-ar">المتوسط اليومي</span></span>
+            @if (overview()?.dailyAverageDeltaPercent !== null && overview()?.dailyAverageDeltaPercent !== undefined) {
+              @let d = overview()!.dailyAverageDeltaPercent!;
+              <span class="delta" [class.up]="d > 0" [class.down]="d < 0">{{ formatDelta(d) }}</span>
+            }
+          </div>
+          <strong>{{ kpiDailyAverage() | money }}</strong>
+          <div class="kpi-foot">
+            <span class="muted">Per active day · لكل يوم عمل</span>
+          </div>
+        </article>
+
+        <article class="kpi-card" [class.fc-healthy]="foodCostHealth() === 'healthy'" [class.fc-high]="foodCostHealth() === 'high'">
+          <div class="kpi-head">
+            <span class="kpi-label">Food Cost % <span class="inline-ar">نسبة التكلفة</span></span>
+            @if (overview()?.foodCostPercentDelta !== null && overview()?.foodCostPercentDelta !== undefined) {
+              @let d = overview()!.foodCostPercentDelta!;
+              <span class="delta" [class.up]="d < 0" [class.down]="d > 0">{{ d > 0 ? '+' : '' }}{{ d | number: '1.1-1' }} pts</span>
+            }
+          </div>
+          <strong>{{ overview()?.foodCostPercent === null || overview()?.foodCostPercent === undefined ? '—' : (overview()!.foodCostPercent! | number: '1.1-1') + '%' }}</strong>
+          <div class="kpi-foot">
+            <span class="muted">Cost {{ (overview()?.theoreticalFoodCost ?? 0) | money: 0 }} · Target {{ overview()?.foodCostTargetPercent ?? 30 }}%</span>
+            @if (foodCostHealth() === 'healthy') {
+              <span class="health ok">Healthy · صحي</span>
+            } @else if (foodCostHealth() === 'high') {
+              <span class="health bad">Above target · مرتفع</span>
+            }
+          </div>
+        </article>
+
+        <article class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">Contribution Margin <span class="inline-ar">هامش المساهمة</span></span>
+            @if (overview()?.marginDeltaPercent !== null && overview()?.marginDeltaPercent !== undefined) {
+              @let d = overview()!.marginDeltaPercent!;
+              <span class="delta" [class.up]="d > 0" [class.down]="d < 0">{{ formatDelta(d) }}</span>
+            }
+          </div>
+          <strong>{{ (overview()?.totalContributionMargin ?? 0) | money }}</strong>
+          <div class="kpi-foot">
+            <span class="muted">
+              @if (overview()?.contributionMarginPercent !== null && overview()?.contributionMarginPercent !== undefined) {
+                {{ overview()!.contributionMarginPercent! | number: '1.1-1' }}% margin · صافي الهامش
+              } @else {
+                Revenue − recipe cost
+              }
+            </span>
+          </div>
+        </article>
+      </section>
+
+      <!-- 4 Clean Sub-Tabs -->
+      <nav class="sub-tabs no-print" role="tablist" aria-label="Sales analytics views">
+        <div class="tray">
+          <button type="button" role="tab" class="pill" [class.active]="activeTab() === 'daily'" [attr.aria-selected]="activeTab() === 'daily'" (click)="selectTab('daily')">
+            <mat-icon>calendar_today</mat-icon>
+            <span class="en">Daily Log</span>
+            <span class="ar" lang="ar">سجل الأيام</span>
+          </button>
+          <button type="button" role="tab" class="pill" [class.active]="activeTab() === 'categories'" [attr.aria-selected]="activeTab() === 'categories'" (click)="selectTab('categories')">
+            <mat-icon>donut_large</mat-icon>
+            <span class="en">Categories Analysis</span>
+            <span class="ar" lang="ar">تحليل الفئات</span>
+          </button>
+          <button type="button" role="tab" class="pill" [class.active]="activeTab() === 'items'" [attr.aria-selected]="activeTab() === 'items'" (click)="selectTab('items')">
+            <mat-icon>restaurant_menu</mat-icon>
+            <span class="en">Items Analysis</span>
+            <span class="ar" lang="ar">تحليل الأصناف</span>
+          </button>
+          <button type="button" role="tab" class="pill" [class.active]="activeTab() === 'branches'" [attr.aria-selected]="activeTab() === 'branches'" (click)="selectTab('branches')">
+            <mat-icon>storefront</mat-icon>
+            <span class="en">Branches Analysis</span>
+            <span class="ar" lang="ar">تحليل الفروع</span>
+          </button>
+        </div>
+        @if ((overview()?.uncostedItemsCount ?? 0) > 0) {
+          <button type="button" class="uncosted-alert" (click)="openMissingRecipes()">
+            <mat-icon>warning_amber</mat-icon>
+            {{ overview()!.uncostedItemsCount }} uncosted {{ overview()!.uncostedItemsCount === 1 ? 'item' : 'items' }} · أصناف بدون تكلفة
+          </button>
+        }
+      </nav>
+
+      @if (tabLoading()) {
+        <mat-progress-bar mode="indeterminate" class="tab-progress" />
+      }
+
+      <!-- TAB 1: DAILY LOG -->
+      @if (activeTab() === 'daily') {
+        @if (report(); as r) {
+          <div class="table-wrap">
+            <table class="grid daily-table" aria-label="Sales daily log">
+              <thead>
+                <tr>
+                  <th>Day<span class="ar">اليوم</span></th>
+                  @if (showBranchColumn()) {
+                    <th>Branch<span class="ar">الفرع</span></th>
+                  }
+                  <th>Items sold<span class="ar">الأصناف المباعة</span></th>
+                  <th class="num">Quantity<span class="ar">الكمية</span></th>
+                  <th class="num">At menu prices<span class="ar">بأسعار المنيو</span></th>
+                  <th><span class="visually-hidden">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (s of r.receipts; track s.id) {
+                  <tr
+                    class="clickable"
+                    [class.voided]="s.voidedAtUtc"
+                    [class.focused]="s.id === receipt() || s.id === drawerReceiptId()"
+                    [attr.id]="'sale-' + s.id"
+                    (click)="openDrawer(s)"
+                  >
+                    <td class="nowrap">
+                      <strong>{{ s.businessDate | date: 'EEE d MMM' }}</strong>
+                      <div class="muted small">
+                        {{ s.source === 'DailySummary' ? 'Daily summary' : s.reference ? 'Bill ' + s.reference : 'Bill' }} · {{ s.enteredBy }}
+                      </div>
+                      @if (s.voidedAtUtc) {
+                        <span class="tag bad">Voided<span class="ar">ملغاة</span></span>
+                      } @else if (approvals.pendingFor(s.id)) {
+                        <span class="pending-badge">Void requested<span class="ar">طلب إلغاء</span></span>
+                      }
+                    </td>
+                    @if (showBranchColumn()) {
+                      <td class="nowrap">
+                        <span class="branch-badge">{{ branchNameOf(s.branchId) }}</span>
+                      </td>
+                    }
+                    <td>
+                      <div class="item-pills">
+                        @for (l of s.lines.slice(0, previewLinesCount); track l.publicId) {
+                          <span class="item-pill" [class.off]="!l.onBill">
+                            <b>{{ l.quantity }}×</b> {{ l.menuItemName }}{{ l.variantName ? ' (' + l.variantName + ')' : '' }}
+                          </span>
+                        }
+                        @if (s.lines.length > previewLinesCount) {
+                          <span class="more-chip">+{{ s.lines.length - previewLinesCount }} more · عرض الكل</span>
+                        }
+                      </div>
+                    </td>
+                    <td class="num">{{ quantityOf(s) }}</td>
+                    <td class="num"><strong>{{ s.subtotal | money }}</strong></td>
+                    <td class="num actions" (click)="$event.stopPropagation()">
+                      <button mat-icon-button type="button" (click)="openDrawer(s)" aria-label="View day items" matTooltip="View all items · عرض الأصناف">
+                        <mat-icon>chevron_right</mat-icon>
+                      </button>
+                      @if (canChange && !s.voidedAtUtc && !approvals.pendingFor(s.id)) {
+                        <button mat-icon-button type="button" (click)="voidSale(s)" [attr.aria-label]="'Void the sales of ' + s.businessDate" matTooltip="Void · إلغاء">
+                          <mat-icon>undo</mat-icon>
+                        </button>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td [attr.colspan]="showBranchColumn() ? 6 : 5" class="empty">
+                      No sales in these days. Enter a day's sales summary, or import the day's sheet.
+                      <span class="note-ar" lang="ar" dir="rtl">لا توجد مبيعات في هذه الأيام. أدخل ملخص مبيعات اليوم أو استورد ملف اليوم.</span>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+
+      <!-- TAB 2: CATEGORIES ANALYSIS -->
+      @if (activeTab() === 'categories') {
+        @if (categoriesReport(); as cr) {
+          <div class="charts-two">
+            <app-spending-pie
+              heading="Sales Mix by Category"
+              headingAr="توزيع المبيعات حسب الفئة"
+              shareOf="of sales"
+              empty="No category sales in this period · لا توجد مبيعات للفئات."
+              [slices]="categorySlices()"
+            />
+            <app-sales-category-bar-chart [categories]="cr.categories" (pickCategory)="drillIntoCategory($event)" />
+          </div>
+
+          <div class="table-wrap">
+            <table class="grid" aria-label="Categories sales analysis">
+              <thead>
+                <tr>
+                  <th>Category<span class="ar">الفئة</span></th>
+                  <th class="num">Active items<span class="ar">الأصناف</span></th>
+                  <th class="num">Qty sold<span class="ar">الكمية</span></th>
+                  <th class="num">Revenue<span class="ar">الإيراد</span></th>
+                  <th class="num">Sales mix<span class="ar">النسبة</span></th>
+                  <th class="num">Food cost<span class="ar">التكلفة</span></th>
+                  <th class="num">Food cost %<span class="ar">نسبة التكلفة</span></th>
+                  <th class="num">Margin<span class="ar">الهامش</span></th>
+                  <th class="num">Trend<span class="ar">النمو</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (c of cr.categories; track c.name) {
+                  <tr class="clickable" (click)="drillIntoCategory(c)">
+                    <td>
+                      <strong>{{ c.name }}</strong>
+                      @if (c.nameAr) {
+                        <div class="muted small" lang="ar" dir="rtl">{{ c.nameAr }}</div>
+                      }
+                      @if (c.uncostedItemsCount > 0) {
+                        <span class="mini-warn">{{ c.uncostedItemsCount }} uncosted</span>
+                      }
+                    </td>
+                    <td class="num">{{ c.activeItemsCount }}</td>
+                    <td class="num">{{ c.qtySold | number: '1.0-0' }}</td>
+                    <td class="num"><strong>{{ c.revenue | money }}</strong></td>
+                    <td class="num">{{ c.salesMixPercent | number: '1.1-1' }}%</td>
+                    <td class="num">{{ c.foodCost | money }}</td>
+                    <td class="num">
+                      @if (c.foodCostPercent === null) {
+                        <span class="muted">—</span>
+                      } @else {
+                        <span class="fc-pill" [class.high]="c.foodCostPercent > cr.foodCostTargetPercent">
+                          {{ c.foodCostPercent | number: '1.1-1' }}%
+                        </span>
+                      }
+                    </td>
+                    <td class="num"><strong>{{ c.contributionMargin | money }}</strong></td>
+                    <td class="num">
+                      @if (c.trendPercent === null) {
+                        <span class="muted">—</span>
+                      } @else {
+                        <span class="delta" [class.up]="c.trendPercent > 0" [class.down]="c.trendPercent < 0">
+                          {{ formatDelta(c.trendPercent) }}
+                        </span>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="9" class="empty">
+                      No category sales in this period.
+                      <span class="note-ar" lang="ar" dir="rtl">لا توجد مبيعات فئات في هذه الفترة.</span>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+              @if (cr.categories.length) {
+                <tfoot>
+                  <tr>
+                    <td>Total · الإجمالي</td>
+                    <td class="num"></td>
+                    <td class="num">{{ cr.totalQtySold | number: '1.0-0' }}</td>
+                    <td class="num">{{ cr.totalRevenue | money }}</td>
+                    <td class="num">100%</td>
+                    <td class="num">{{ cr.totalFoodCost | money }}</td>
+                    <td class="num">{{ cr.totalRevenue > 0 ? ((cr.totalFoodCost * 100 / cr.totalRevenue) | number: '1.1-1') + '%' : '—' }}</td>
+                    <td class="num">{{ cr.totalContributionMargin | money }}</td>
+                    <td class="num"></td>
+                  </tr>
+                </tfoot>
+              }
+            </table>
+          </div>
+        }
+      }
+
+      <!-- TAB 3: ITEMS ANALYSIS (SMART MENU ENGINEERING + ABC) -->
+      @if (activeTab() === 'items') {
+        @if (itemsReport(); as ir) {
+          <!-- Smart Insights Strip -->
+          <section class="insights-strip" aria-label="Smart item highlights">
+            <article class="insight ok">
+              <div class="ins-icon"><mat-icon>emoji_events</mat-icon></div>
+              <div class="ins-body">
+                <span class="ins-label">Top Profit Item · الأعلى ربحاً</span>
+                @if (ir.topProfitItem; as tp) {
+                  <strong>{{ tp.name }}@if (tp.nameAr) { <span class="inline-ar">{{ tp.nameAr }}</span> }</strong>
+                  <small>Margin {{ tp.contributionMargin | money }} · {{ tp.qtySold }} sold · FC {{ tp.foodCostPercent | number: '1.1-1' }}%</small>
+                } @else {
+                  <strong class="muted">No costed items yet</strong>
+                }
+              </div>
+            </article>
+
+            <article class="insight info">
+              <div class="ins-icon"><mat-icon>local_fire_department</mat-icon></div>
+              <div class="ins-body">
+                <span class="ins-label">Top Volume Item · الأكثر مبيعاً</span>
+                @if (ir.topVolumeItem; as tv) {
+                  <strong>{{ tv.name }}@if (tv.nameAr) { <span class="inline-ar">{{ tv.nameAr }}</span> }</strong>
+                  <small>{{ tv.qtySold | number: '1.0-0' }} sold · Revenue {{ tv.revenue | money }}</small>
+                } @else {
+                  <strong class="muted">No sales yet</strong>
+                }
+              </div>
+            </article>
+
+            <article class="insight warn">
+              <div class="ins-icon"><mat-icon>warning</mat-icon></div>
+              <div class="ins-body">
+                <span class="ins-label">Highest Food Cost Alert · تنبيه أعلى تكلفة</span>
+                @if (ir.highestCostAlert; as hc) {
+                  <strong>{{ hc.name }}@if (hc.nameAr) { <span class="inline-ar">{{ hc.nameAr }}</span> }</strong>
+                  <small>Food cost {{ hc.foodCostPercent | number: '1.1-1' }}% (target {{ ir.foodCostTargetPercent }}%) · Rev {{ hc.revenue | money }}</small>
+                } @else {
+                  <strong class="muted">No costed items yet</strong>
+                }
+              </div>
+            </article>
+          </section>
+
+          <!-- Dedicated Smart Search & Filter Bar -->
+          <div class="toolbar smart items-bar no-print">
+            <app-search-field [(value)]="itemSearch" placeholder="Search EN/AR name or item code · ابحث بالاسم أو الكود" />
+            <div class="pills">
+              <app-filter-select
+                label="Category · الفئة"
+                icon="category"
+                [options]="categoryFilterOptions()"
+                [value]="itemCategoryId() === null ? '' : '' + itemCategoryId()"
+                (valueChange)="setItemCategory($event)"
+              />
+              <app-filter-select label="Quadrant · التصنيف" icon="grid_view" [options]="quadrantFilterOptions" [(value)]="itemQuadrant" />
+              <app-filter-select label="ABC" icon="stacked_bar_chart" [options]="abcFilterOptions" [(value)]="itemAbc" />
+              <button type="button" class="toggle-pill warn" [class.on]="highFoodCostOnly()" (click)="highFoodCostOnly.set(!highFoodCostOnly())">
+                <mat-icon>trending_up</mat-icon> High cost ({{ ir.highFoodCostCount }})
+              </button>
+              <button type="button" class="toggle-pill" [class.on]="missingRecipeOnly()" (click)="missingRecipeOnly.set(!missingRecipeOnly())">
+                <mat-icon>help_outline</mat-icon> Uncosted ({{ ir.uncostedItemsCount }})
+              </button>
+              <app-sort-control [options]="itemSorts" [(sort)]="itemSort" />
+              @if (hasItemFilters()) {
+                <button mat-button type="button" class="clear-btn" (click)="clearItemFilters()">Clear · مسح</button>
+              }
+            </div>
+          </div>
+
+          <!-- Menu Engineering Matrix Chart -->
+          <app-sales-matrix-chart
+            [items]="ir.items"
+            [popularityThreshold]="ir.popularityThresholdPercent"
+            [averageMargin]="ir.averageContributionMargin"
+            [thresholdScope]="ir.thresholdScope"
+            [categoryName]="ir.categoryName"
+            [selectedQuadrant]="itemQuadrant()"
+            (toggleQuadrant)="toggleQuadrant($event)"
+          />
+
+          <p class="shown-count muted">
+            Showing {{ ir.filteredItemsCount }} of {{ ir.totalItemsCount }} items ({{ ir.costedItemsCount }} costed, {{ ir.uncostedItemsCount }} uncosted)
+            · عرض {{ ir.filteredItemsCount }} من {{ ir.totalItemsCount }} صنف
+          </p>
+
+          <div class="table-wrap">
+            <table class="grid dense items-table" aria-label="Menu items sales analysis">
+              <thead>
+                <tr>
+                  <th>Item<span class="ar">الصنف</span></th>
+                  <th class="num">Qty<span class="ar">الكمية</span></th>
+                  <th class="num">Mix<span class="ar">النسبة</span></th>
+                  <th class="num">Price<span class="ar">السعر</span></th>
+                  <th class="num">Revenue<span class="ar">الإيراد</span></th>
+                  <th class="num">Cost<span class="ar">التكلفة</span></th>
+                  <th class="num">FC %<span class="ar">التكلفة٪</span></th>
+                  <th class="num">Margin<span class="ar">الهامش</span></th>
+                  <th class="num">Trend<span class="ar">النمو</span></th>
+                  <th>ABC<span class="ar">فئة</span></th>
+                  <th>Quadrant<span class="ar">هندسة المنيو</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of ir.items; track item.itemCode) {
+                  <tr>
+                    <td>
+                      <div class="item-title">
+                        <span class="code-chip">{{ item.itemCode }}</span>
+                        <strong>{{ item.name }}</strong>
+                      </div>
+                      @if (item.nameAr) {
+                        <div class="muted small" lang="ar" dir="rtl">{{ item.nameAr }}</div>
+                      }
+                      <div class="muted tiny">{{ item.category }}@if (item.categoryAr) { · {{ item.categoryAr }} }</div>
+                    </td>
+                    <td class="num">{{ item.qtySold | number: '1.0-0' }}</td>
+                    <td class="num">{{ item.salesMixPercent | number: '1.1-1' }}%</td>
+                    <td class="num">{{ item.unitMenuPrice | money }}</td>
+                    <td class="num"><strong>{{ item.revenue | money }}</strong></td>
+                    <td class="num">
+                      @if (item.isUncosted) {
+                        <span class="muted">—</span>
+                      } @else {
+                        <div>{{ item.totalFoodCost | money }}</div>
+                        <small class="muted">{{ item.unitRecipeCost | money }}/ea</small>
+                      }
+                    </td>
+                    <td class="num">
+                      @if (item.foodCostPercent === null) {
+                        <span class="muted">—</span>
+                      } @else {
+                        <span class="fc-pill" [class.high]="item.foodCostPercent > ir.foodCostTargetPercent">
+                          {{ item.foodCostPercent | number: '1.1-1' }}%
+                        </span>
+                      }
+                    </td>
+                    <td class="num">
+                      @if (item.totalContributionMargin === null) {
+                        <span class="muted">—</span>
+                      } @else {
+                        <div><strong>{{ item.totalContributionMargin | money }}</strong></div>
+                        <small class="muted">{{ item.unitMargin | money }}/ea</small>
+                      }
+                    </td>
+                    <td class="num">
+                      @if (item.trendPercent === null) {
+                        <span class="muted">—</span>
+                      } @else {
+                        <span class="delta" [class.up]="item.trendPercent > 0" [class.down]="item.trendPercent < 0">
+                          {{ formatDelta(item.trendPercent) }}
+                        </span>
+                      }
+                    </td>
+                    <td>
+                      <span class="abc-badge" [class]="'abc-' + item.abcClass">{{ item.abcClass }}</span>
+                    </td>
+                    <td>
+                      @if (item.isUncosted || !item.quadrant) {
+                        <span class="quad-badge" [style.background]="qMeta.Uncosted.bg" [style.color]="qMeta.Uncosted.fg">
+                          {{ qMeta.Uncosted.en }} · <span lang="ar">{{ qMeta.Uncosted.ar }}</span>
+                        </span>
+                        <div class="tiny muted">{{ !item.hasRecipe ? 'No recipe · بلا وصفة' : 'Missing prices · أسعار ناقصة' }}</div>
+                      } @else {
+                        <span class="quad-badge" [style.background]="qMeta[item.quadrant].bg" [style.color]="qMeta[item.quadrant].fg">
+                          {{ qMeta[item.quadrant].en }} · <span lang="ar">{{ qMeta[item.quadrant].ar }}</span>
+                        </span>
+                      }
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td colspan="11" class="empty">
+                      No items match your filters.
+                      <span class="note-ar" lang="ar" dir="rtl">لا توجد أصناف تطابق معايير البحث.</span>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+
+      <!-- TAB 4: BRANCHES ANALYSIS -->
+      @if (activeTab() === 'branches') {
+        @if (branchesReport(); as br) {
+          @if (!br.isMultiBranch && br.branches.length === 1) {
+            <p class="single-branch-banner">
+              <mat-icon>storefront</mat-icon>
+              <span>
+                Single-branch view: <strong>{{ br.branches[0].name }}</strong>
+                @if (br.branches[0].nameAr) { <span class="inline-ar">{{ br.branches[0].nameAr }}</span> }
+                — daily sales &amp; margin performance across the selected period.
+              </span>
+            </p>
+          }
+
+          <!-- Branch Comparison Cards -->
+          <section class="branch-cards" aria-label="Branch performance summary">
+            @for (b of br.branches; track b.branchId) {
+              <article class="branch-card">
+                <header>
+                  <div>
+                    <h3>{{ b.name }}@if (b.nameAr) { <span class="inline-ar">{{ b.nameAr }}</span> }</h3>
+                    <small class="muted">{{ b.daysEntered }} active {{ b.daysEntered === 1 ? 'day' : 'days' }} · {{ b.qtySold | number: '1.0-0' }} sold</small>
+                  </div>
+                  <div class="b-badges">
+                    @if (br.isMultiBranch) {
+                      <span class="share-pill">{{ b.sharePercent | number: '1.1-1' }}% share</span>
+                    }
+                    @if (b.trendPercent !== null) {
+                      <span class="delta" [class.up]="b.trendPercent > 0" [class.down]="b.trendPercent < 0">{{ formatDelta(b.trendPercent) }}</span>
+                    }
+                  </div>
+                </header>
+                <div class="b-metrics">
+                  <div>
+                    <span>Revenue · الإيراد</span>
+                    <strong>{{ b.revenue | money }}</strong>
+                  </div>
+                  <div>
+                    <span>Daily Avg · اليومي</span>
+                    <strong>{{ b.dailyAverage | money }}</strong>
+                  </div>
+                  <div>
+                    <span>Food Cost · التكلفة</span>
+                    <strong [class.bad-text]="(b.foodCostPercent ?? 0) > br.foodCostTargetPercent">
+                      {{ b.foodCostPercent === null ? '—' : (b.foodCostPercent | number: '1.1-1') + '%' }}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Margin · الهامش</span>
+                    <strong>{{ b.contributionMargin | money }}</strong>
+                  </div>
+                </div>
+                <footer class="b-tops">
+                  <span><b>Top Category:</b> {{ b.topCategory ?? '—' }}</span>
+                  <span><b>Top Item:</b> {{ b.topItem ?? '—' }}</span>
+                </footer>
+              </article>
+            }
+          </section>
+
+          <!-- Daily Trend Chart -->
+          <app-sales-branch-trend-chart [dates]="br.dates" [branches]="br.branches" [isMulti]="br.isMultiBranch" />
+
+          <!-- Branch Comparison Table -->
+          <div class="table-wrap">
+            <table class="grid" aria-label="Branch sales comparison">
+              <thead>
+                <tr>
+                  <th>Branch<span class="ar">الفرع</span></th>
+                  <th class="num">Days<span class="ar">الأيام</span></th>
+                  <th class="num">Qty<span class="ar">الكمية</span></th>
+                  <th class="num">Revenue<span class="ar">الإيراد</span></th>
+                  @if (br.isMultiBranch) {
+                    <th class="num">Share<span class="ar">الحصة</span></th>
+                  }
+                  <th class="num">Daily avg<span class="ar">المتوسط</span></th>
+                  <th class="num">Food cost<span class="ar">التكلفة</span></th>
+                  <th class="num">Margin<span class="ar">الهامش</span></th>
+                  <th>Top category &amp; item<span class="ar">الأعلى مبيعاً</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (b of br.branches; track b.branchId) {
+                  <tr>
+                    <td>
+                      <strong>{{ b.name }}</strong>
+                      @if (b.nameAr) {
+                        <div class="muted small" lang="ar" dir="rtl">{{ b.nameAr }}</div>
+                      }
+                    </td>
+                    <td class="num">{{ b.daysEntered }}</td>
+                    <td class="num">{{ b.qtySold | number: '1.0-0' }}</td>
+                    <td class="num"><strong>{{ b.revenue | money }}</strong></td>
+                    @if (br.isMultiBranch) {
+                      <td class="num">{{ b.sharePercent | number: '1.1-1' }}%</td>
+                    }
+                    <td class="num">{{ b.dailyAverage | money }}</td>
+                    <td class="num">
+                      <div>{{ b.foodCost | money }}</div>
+                      @if (b.foodCostPercent !== null) {
+                        <small class="fc-pill" [class.high]="b.foodCostPercent > br.foodCostTargetPercent">{{ b.foodCostPercent | number: '1.1-1' }}%</small>
+                      }
+                    </td>
+                    <td class="num"><strong>{{ b.contributionMargin | money }}</strong></td>
+                    <td>
+                      <div class="small"><b>{{ b.topCategory ?? '—' }}</b></div>
+                      <div class="muted tiny">{{ b.topItem ?? '—' }}</div>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td [attr.colspan]="br.isMultiBranch ? 9 : 8" class="empty">
+                      No branch sales data in this period.
+                      <span class="note-ar" lang="ar" dir="rtl">لا توجد مبيعات فروع في هذه الفترة.</span>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+
       <p class="note">
-        Sales are for stock and food cost only: each item sold takes its stock by its recipe, and the food cost reads it at the menu's prices.
-        The day's money (cash, card, tax and voids) is its takings, on Financials. A day entered by mistake is voided, on a manager's say, its
-        stock put back, and entered again.
-        <span class="note-ar" lang="ar" dir="rtl">المبيعات لخصم المخزون وحساب التكلفة فقط: كل صنف مباع يخصم المخزون بوصفته. أما الكاش والفيزا والضريبة والفويد فتُسجل في توريد الإيراد بالماليات. اليوم المسجل بالخطأ يُلغى بموافقة المدير ويعود مخزونه ثم يُسجل من جديد.</span>
+        Sales are for stock deduction, recipe food cost, and menu profitability analysis: each item sold deducts stock by its recipe,
+        and analytics read revenue at menu prices excluding voided sales. Cash, card, tax, and register reconciliation remain in Financials → Takings.
+        <span class="note-ar" lang="ar" dir="rtl">المبيعات مخصصة لخصم المخزون وحساب تكلفة الوصفات وتحليل ربحية المنيو: كل صنف مباع يخصم المخزون بوصفته، وتقرأ التحليلات المبيعات بأسعار المنيو مع استبعاد الفواتير الملغاة. أما الكاش والفيزا والضريبة ومطابقة الخزنة فتُسجل في توريد الإيراد بالماليات.</span>
       </p>
     }
+
+    <!-- Slide-over Day Details Drawer -->
+    <app-sales-day-drawer
+      [receipt]="drawerReceipt()"
+      [branchName]="drawerReceipt() ? branchNameOf(drawerReceipt()!.branchId) : null"
+      [canVoid]="canChange"
+      [voidPending]="drawerReceipt() ? !!approvals.pendingFor(drawerReceipt()!.id) : false"
+      (close)="drawerReceiptId.set(null)"
+      (voidSale)="voidSale($event)"
+    />
   `,
   styleUrl: './costing.scss',
   styles: `
-    .day {
-      width: 170px;
+    .hub-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 12px;
+      margin-bottom: 14px;
     }
+    .date-controls,
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .day {
+      width: 152px;
+    }
+    .branch-select {
+      width: 210px;
+    }
+    .presets {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 12px;
+      background: var(--app-slate-100, #f1f5f9);
+      border: 1px solid var(--app-line, #e2e8f0);
+    }
+    .preset {
+      border: 0;
+      background: transparent;
+      color: var(--app-slate-600, #475569);
+      font: var(--mat-sys-label-medium);
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+      &:hover {
+        color: var(--app-slate-900, #0f172a);
+      }
+      &.on {
+        background: #fff;
+        color: var(--app-indigo-700, #4338ca);
+        box-shadow: 0 1px 2px rgb(15 23 42 / 10%);
+      }
+    }
+
+    /* 5 Executive KPI Cards */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .kpi-card {
+      display: grid;
+      gap: 4px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      border: 1px solid var(--app-line, #e2e8f0);
+      background: var(--mat-sys-surface-container-lowest, #fff);
+      box-shadow: var(--app-card-shadow);
+
+      &.primary {
+        background: linear-gradient(135deg, var(--app-indigo-50, #eef2ff), #fff 78%);
+        border-color: var(--app-indigo-200, #c7d2fe);
+      }
+      &.fc-healthy {
+        border-color: color-mix(in srgb, #16a34a 35%, var(--app-line, #e2e8f0));
+      }
+      &.fc-high {
+        border-color: color-mix(in srgb, var(--mat-sys-error) 45%, var(--app-line, #e2e8f0));
+        strong {
+          color: var(--mat-sys-error);
+        }
+      }
+      strong {
+        font: var(--mat-sys-headline-small);
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.01em;
+      }
+    }
+    .kpi-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .kpi-label {
+      font: var(--mat-sys-label-medium);
+      font-weight: 600;
+      color: var(--mat-sys-on-surface-variant);
+    }
+    .kpi-foot {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px 8px;
+      font-size: 12px;
+    }
+    .delta {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background: var(--app-slate-100, #f1f5f9);
+      color: var(--app-slate-600, #475569);
+      &.up {
+        background: #e6f4ea;
+        color: #1e6b34;
+      }
+      &.down {
+        background: #fde7e7;
+        color: #b3261e;
+      }
+    }
+    .void-pill,
+    .health {
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .void-pill {
+      background: #fde7e7;
+      color: #b3261e;
+    }
+    .health.ok {
+      background: #e6f4ea;
+      color: #1e6b34;
+    }
+    .health.bad {
+      background: #fde7e7;
+      color: #b3261e;
+    }
+
+    /* 4 Clean Sub-Tabs */
+    .sub-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 12px;
+      margin-bottom: 14px;
+    }
+    .tray {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 14px;
+      background: var(--app-slate-100, #f1f5f9);
+      box-shadow: inset 0 0 0 1px rgb(15 23 42 / 4%);
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 14px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--app-slate-600, #475569);
+      font: var(--mat-sys-label-large);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+
+      mat-icon {
+        width: 18px;
+        height: 18px;
+        font-size: 18px;
+        color: var(--app-slate-500, #64748b);
+      }
+      .ar {
+        display: inline;
+        unicode-bidi: isolate;
+        font: var(--mat-sys-body-small);
+        opacity: 0.8;
+      }
+      &:hover {
+        color: var(--app-slate-900, #0f172a);
+        background: rgb(255 255 255 / 60%);
+      }
+      &.active {
+        background: #fff;
+        color: var(--app-slate-900, #0f172a);
+        font-weight: 650;
+        box-shadow: 0 1px 2px rgb(15 23 42 / 10%), 0 1px 3px rgb(15 23 42 / 6%);
+        mat-icon {
+          color: var(--app-indigo-600, #4f46e5);
+        }
+      }
+    }
+    .uncosted-alert {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid #f59e0b;
+      background: #fffbeb;
+      color: #92400e;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      mat-icon {
+        width: 16px;
+        height: 16px;
+        font-size: 16px;
+      }
+    }
+    .tab-progress {
+      margin-bottom: 10px;
+    }
+
+    /* Daily Log */
     tr.focused td {
       background: color-mix(in srgb, var(--mat-sys-primary) 10%, transparent);
     }
@@ -152,19 +1018,322 @@ const shownLines = 6;
     tr.voided td {
       opacity: 0.6;
     }
-    .line.off {
-      opacity: 0.7;
+    .item-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
     }
-    .more {
-      --mat-text-button-container-height: 28px;
-      padding: 0 4px;
-      font-size: 0.85em;
+    .item-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 8px;
+      background: var(--app-slate-100, #f1f5f9);
+      font-size: 12px;
+      color: var(--app-slate-700, #334155);
+      &.off {
+        opacity: 0.6;
+        text-decoration: line-through;
+      }
     }
+    .more-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 8px;
+      background: var(--app-indigo-50, #eef2ff);
+      color: var(--app-indigo-700, #4338ca);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .branch-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--app-slate-100, #f1f5f9);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    /* Categories Tab */
+    .charts-two {
+      display: grid;
+      grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+      gap: 14px;
+      margin-bottom: 14px;
+      align-items: start;
+    }
+    .mini-warn {
+      display: inline-block;
+      margin-top: 2px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: #fff3d6;
+      color: #8a5300;
+      font-size: 10.5px;
+      font-weight: 600;
+    }
+    .fc-pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #e6f4ea;
+      color: #1e6b34;
+      &.high {
+        background: #fde7e7;
+        color: #b3261e;
+      }
+    }
+
+    /* Items Tab: Smart Insights & Filters */
+    .insights-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .insight {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--app-line, #e2e8f0);
+      background: #fff;
+      .ins-icon {
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        flex: none;
+      }
+      &.ok .ins-icon {
+        background: #e6f4ea;
+        color: #1e6b34;
+      }
+      &.info .ins-icon {
+        background: #eef2ff;
+        color: #4338ca;
+      }
+      &.warn .ins-icon {
+        background: #fff3d6;
+        color: #8a5300;
+      }
+      .ins-body {
+        display: grid;
+        gap: 2px;
+        min-width: 0;
+      }
+      .ins-label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.02em;
+        color: var(--app-slate-500, #64748b);
+      }
+      strong {
+        font-size: 14px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      small {
+        font-size: 12px;
+        color: var(--app-slate-600, #475569);
+      }
+    }
+    .items-bar {
+      margin-bottom: 12px;
+    }
+    .toggle-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 36px;
+      padding: 0 11px;
+      border-radius: 999px;
+      border: 1px solid var(--app-line-strong, #cbd5e1);
+      background: #fff;
+      color: var(--app-slate-700, #334155);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      mat-icon {
+        width: 16px;
+        height: 16px;
+        font-size: 16px;
+      }
+      &.on {
+        background: var(--app-indigo-50, #eef2ff);
+        border-color: var(--app-indigo-500, #6366f1);
+        color: var(--app-indigo-700, #4338ca);
+      }
+      &.warn.on {
+        background: #fde7e7;
+        border-color: #dc2626;
+        color: #b3261e;
+      }
+    }
+    .item-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .code-chip {
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: var(--app-slate-100, #f1f5f9);
+      color: var(--app-slate-600, #475569);
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .abc-badge {
+      display: inline-grid;
+      place-items: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      &.abc-A {
+        background: #eef2ff;
+        color: #4338ca;
+      }
+      &.abc-B {
+        background: #e0f4f3;
+        color: #0b6b66;
+      }
+      &.abc-C {
+        background: #f1f5f9;
+        color: #475569;
+      }
+    }
+    .quad-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+
+    /* Branches Tab */
+    .single-branch-banner {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 0 12px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: var(--app-indigo-50, #eef2ff);
+      color: var(--app-indigo-900, #312e81);
+      font-size: 13px;
+    }
+    .branch-cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .branch-card {
+      display: grid;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      border: 1px solid var(--app-line, #e2e8f0);
+      background: #fff;
+      box-shadow: var(--app-card-shadow);
+      header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+        h3 {
+          margin: 0 0 2px;
+          font: var(--mat-sys-title-small);
+          font-weight: 650;
+        }
+      }
+      .b-badges {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        justify-content: flex-end;
+      }
+      .share-pill {
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--app-indigo-50, #eef2ff);
+        color: var(--app-indigo-700, #4338ca);
+        font-size: 11px;
+        font-weight: 700;
+      }
+      .b-metrics {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 10px;
+        span {
+          display: block;
+          font-size: 11px;
+          color: var(--app-slate-500, #64748b);
+        }
+        strong {
+          font-size: 15px;
+          font-variant-numeric: tabular-nums;
+        }
+        .bad-text {
+          color: var(--mat-sys-error);
+        }
+      }
+      .b-tops {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+        padding-top: 8px;
+        border-top: 1px solid var(--app-line, #e2e8f0);
+        font-size: 12px;
+        color: var(--app-slate-600, #475569);
+      }
+    }
+
     .small {
       font-size: 0.85em;
     }
-    .bad {
-      color: var(--mat-sys-error);
+    .tiny {
+      font-size: 11px;
+    }
+    .nowrap {
+      white-space: nowrap;
+    }
+
+    @media (max-width: 959.98px) {
+      .charts-two {
+        grid-template-columns: 1fr;
+      }
+    }
+    @media (max-width: 599.98px) {
+      .tray {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        width: 100%;
+        scrollbar-width: none;
+        &::-webkit-scrollbar {
+          display: none;
+        }
+      }
+      .day,
+      .branch-select {
+        width: 100%;
+      }
     }
   `,
 })
@@ -176,87 +1345,297 @@ export class SalesPage {
   private readonly businessDay = inject(BusinessDay);
   protected readonly approvals = inject(Approvals);
   protected readonly canChange = inject(AuthService).can(Permissions.InventoryManage);
-  protected readonly shownLines = shownLines;
+  protected readonly previewLinesCount = previewLinesCount;
+  protected readonly qMeta = quadrantMeta;
+  protected readonly itemSorts = itemSorts;
 
-  // Opened from a stock card: the day of the sale, and its receipt, marked and every line shown.
+  // Deep-link inputs from stock card: open the day and show its receipt in the drawer.
   readonly day = input<string | undefined>(undefined);
   readonly receipt = input<string | undefined>(undefined);
 
+  // Core toolbar & tab state (persisted via bindViewState).
+  protected readonly today = signal('');
   protected readonly from = signal('');
   protected readonly to = signal('');
-  protected readonly report = signal<SalesReport | null>(null);
-  protected readonly loading = signal(true);
-  protected readonly error = signal<string | null>(null);
-  // The days whose every item is shown.
-  protected readonly open = signal(new Set<string>());
+  protected readonly branchId = signal('');
+  protected readonly activeTab = signal<SalesTab>('daily');
 
-  // Days with sales standing, voided ones left out.
-  protected readonly days = computed(() => new Set((this.report()?.receipts ?? []).filter((r) => !r.voidedAtUtc).map((r) => r.businessDate)).size);
+  // Items Analysis filter state (persisted via bindViewState).
+  protected readonly itemSearch = signal('');
+  private readonly settledItemSearch = debounced(this.itemSearch, 250);
+  protected readonly itemCategoryId = signal<number | null>(null);
+  protected readonly itemQuadrant = signal('');
+  protected readonly itemAbc = signal('');
+  protected readonly highFoodCostOnly = signal(false);
+  protected readonly missingRecipeOnly = signal(false);
+  protected readonly itemSort = signal<SortState<ItemSortKey>>({ key: 'revenue', direction: -1 });
+
+  // Data signals.
+  protected readonly report = signal<SalesReport | null>(null);
+  protected readonly overview = signal<SalesOverviewAnalytics | null>(null);
+  protected readonly categoriesReport = signal<CategorySalesAnalytics | null>(null);
+  protected readonly itemsReport = signal<ItemSalesAnalytics | null>(null);
+  protected readonly branchesReport = signal<BranchSalesAnalytics | null>(null);
+  protected readonly loading = signal(true);
+  protected readonly tabLoading = signal(false);
+  protected readonly error = signal<string | null>(null);
+
+  // Slide-over drawer for Daily Log.
+  protected readonly drawerReceiptId = signal<string | null>(null);
+  protected readonly drawerReceipt = computed<SalesReceipt | null>(
+    () => (this.report()?.receipts ?? []).find((r) => r.id === this.drawerReceiptId()) ?? null,
+  );
+
+  // KPIs fall back gracefully to report() totals if analytics endpoint isn't mocked in legacy tests.
+  protected readonly kpiActiveDays = computed(
+    () => this.overview()?.activeDays ?? new Set((this.report()?.receipts ?? []).filter((r) => !r.voidedAtUtc).map((r) => r.businessDate)).size,
+  );
+  protected readonly kpiItemsSold = computed(() => this.overview()?.totalItemsSold ?? this.report()?.totals.items ?? 0);
+  protected readonly kpiTotalSales = computed(() => this.overview()?.totalSales ?? this.report()?.totals.subtotal ?? 0);
+  protected readonly kpiDailyAverage = computed(() => {
+    const ov = this.overview();
+    if (ov) return ov.dailyAverage;
+    const days = this.kpiActiveDays();
+    return days > 0 ? this.kpiTotalSales() / days : 0;
+  });
+
+  protected readonly foodCostHealth = computed<'healthy' | 'high' | 'none'>(() => {
+    const ov = this.overview();
+    if (!ov || ov.foodCostPercent === null) return 'none';
+    return ov.foodCostPercent <= ov.foodCostTargetPercent ? 'healthy' : 'high';
+  });
+
+  protected readonly activePreset = computed<DatePreset | null>(() => {
+    const t = this.today();
+    const f = this.from();
+    const to = this.to();
+    if (!t || !f || !to || to !== t) return null;
+    if (f === t) return 'today';
+    if (f === shiftIso(t, -6)) return '7d';
+    if (f === shiftIso(t, -29)) return '30d';
+    if (f === firstOfMonthIso(t)) return 'month';
+    return null;
+  });
+
+  protected readonly showBranchColumn = computed(() => {
+    const scope = this.overview()?.branchScope;
+    return !!scope?.isMultiBranch && !this.branchId() && (scope.branches.length > 1);
+  });
+
+  protected readonly categorySlices = computed<PieSlice[]>(() =>
+    (this.categoriesReport()?.categories ?? []).map((c) => ({
+      key: `${c.categoryId}-${c.name}`,
+      en: c.name,
+      ar: c.nameAr,
+      amount: c.revenue,
+    })),
+  );
+
+  protected readonly categoryFilterOptions = computed<FilterOption[]>(() => {
+    const cats = this.categoriesReport()?.categories ?? [];
+    const seen = new Map<number, { name: string; nameAr: string | null }>();
+    for (const c of cats) {
+      if (c.categoryId > 0) seen.set(c.categoryId, { name: c.name, nameAr: c.nameAr });
+    }
+    for (const item of this.itemsReport()?.items ?? []) {
+      if (item.categoryId > 0 && !seen.has(item.categoryId)) {
+        seen.set(item.categoryId, { name: item.category, nameAr: item.categoryAr });
+      }
+    }
+    return [
+      { value: '', label: 'All categories · كل الفئات' },
+      ...[...seen.entries()].map(([id, c]) => ({ value: `${id}`, label: c.nameAr ? `${c.name} · ${c.nameAr}` : c.name })),
+    ];
+  });
+
+  protected readonly quadrantFilterOptions: FilterOption[] = [
+    { value: '', label: 'All · الكل' },
+    { value: 'Star', label: 'Star · نجم' },
+    { value: 'Plowhorse', label: 'Plowhorse · حصان عمل' },
+    { value: 'Puzzle', label: 'Puzzle · لغز' },
+    { value: 'Dog', label: 'Dog · ضعيف' },
+    { value: 'Uncosted', label: 'Uncosted · بدون تكلفة' },
+  ];
+
+  protected readonly abcFilterOptions: FilterOption[] = [
+    { value: '', label: 'All · الكل' },
+    { value: 'A', label: 'Class A (Top 80%)' },
+    { value: 'B', label: 'Class B (Next 15%)' },
+    { value: 'C', label: 'Class C (Last 5%)' },
+  ];
+
+  protected readonly hasItemFilters = computed(
+    () =>
+      !!this.itemSearch().trim() ||
+      this.itemCategoryId() !== null ||
+      !!this.itemQuadrant() ||
+      !!this.itemAbc() ||
+      this.highFoodCostOnly() ||
+      this.missingRecipeOnly(),
+  );
+
+  protected readonly canExport = computed(() => {
+    switch (this.activeTab()) {
+      case 'daily':
+        return (this.report()?.receipts.length ?? 0) > 0;
+      case 'categories':
+        return (this.categoriesReport()?.categories.length ?? 0) > 0;
+      case 'items':
+        return (this.itemsReport()?.items.length ?? 0) > 0;
+      case 'branches':
+        return (this.branchesReport()?.branches.length ?? 0) > 0;
+    }
+  });
+
+  private readonly reloadTick = signal(0);
+  private ready = false;
+  private itemRequestSeq = 0;
 
   constructor() {
     bindViewState({
       query: {
         from: strParam(this.from),
         to: strParam(this.to),
-      },
-      memory: {
-        open: setMemory(this.open),
+        tab: enumParam(this.activeTab, 'daily', ['daily', 'categories', 'items', 'branches']),
+        branch: strParam(this.branchId),
+        cat: nullableNumParam(this.itemCategoryId),
+        q: strParam(this.itemSearch),
+        quad: strParam(this.itemQuadrant),
+        abc: strParam(this.itemAbc),
+        highFc: boolParam(this.highFoodCostOnly),
+        missing: boolParam(this.missingRecipeOnly),
+        sort: sortParam(this.itemSort, { key: 'revenue', direction: -1 }),
       },
       loading: () => this.loading(),
     });
-    void (async () => {
-      const day = this.day();
-      if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
-        this.from.set(day);
-        this.to.set(day);
-        const receipt = this.receipt();
-        if (receipt) {
-          this.open.set(new Set([receipt]));
-        }
-        await this.load();
-        if (receipt) {
-          setTimeout(() => document.getElementById(`sale-${receipt}`)?.scrollIntoView({ block: 'center' }));
-        }
-        return;
-      }
-      if (/^\d{4}-\d{2}-\d{2}$/.test(this.from()) && /^\d{4}-\d{2}-\d{2}$/.test(this.to())) {
-        await this.load();
-        return;
-      }
-      const today = await this.businessDay.today();
-      const weekAgo = new Date(`${today}T12:00:00`);
-      weekAgo.setDate(weekAgo.getDate() - 6);
-      this.to.set(today);
-      this.from.set(weekAgo.toISOString().slice(0, 10));
-      await this.load();
-    })();
+
+    // Reload Items Analysis whenever any item filter/sort/period changes while on the Items tab.
+    effect(() => {
+      this.reloadTick();
+      const tab = this.activeTab();
+      const from = this.from();
+      const to = this.to();
+      const branch = this.branchId();
+      const cat = this.itemCategoryId();
+      const search = this.settledItemSearch();
+      const quad = this.itemQuadrant();
+      const abc = this.itemAbc();
+      const highFc = this.highFoodCostOnly();
+      const missing = this.missingRecipeOnly();
+      const sort = this.itemSort();
+      if (!this.ready || tab !== 'items' || !from || !to) return;
+      untracked(() => void this.loadItems(from, to, branch || null, cat, search, quad, abc, highFc, missing, sort));
+    });
+
+    void this.init();
     void this.approvals.refresh();
+  }
+
+  private async init(): Promise<void> {
+    const today = await this.businessDay.today();
+    this.today.set(today);
+    const day = this.day();
+    if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+      this.from.set(day);
+      this.to.set(day);
+      this.activeTab.set('daily');
+      const receipt = this.receipt();
+      if (receipt) {
+        this.drawerReceiptId.set(receipt);
+      }
+      this.ready = true;
+      await this.loadAll();
+      if (receipt) {
+        setTimeout(() => document.getElementById(`sale-${receipt}`)?.scrollIntoView({ block: 'center' }));
+      }
+      return;
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(this.from()) || !/^\d{4}-\d{2}-\d{2}$/.test(this.to())) {
+      this.to.set(today);
+      this.from.set(shiftIso(today, -6));
+    }
+    this.ready = true;
+    await this.loadAll();
   }
 
   protected pick(from: string, to: string): void {
     if (/^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to) {
       this.from.set(from);
       this.to.set(to);
-      void this.load();
+      void this.loadAll();
     }
   }
 
-  protected linesOf(sale: SalesReceipt) {
-    return this.open().has(sale.id) ? sale.lines : sale.lines.slice(0, shownLines);
+  protected applyPreset(preset: DatePreset): void {
+    const t = this.today();
+    if (!t) return;
+    const start = preset === 'today' ? t : preset === '7d' ? shiftIso(t, -6) : preset === '30d' ? shiftIso(t, -29) : firstOfMonthIso(t);
+    this.pick(start, t);
+  }
+
+  protected selectBranch(branchId: string): void {
+    this.branchId.set(branchId ?? '');
+    void this.loadAll();
+  }
+
+  protected selectTab(tab: SalesTab): void {
+    if (this.activeTab() === tab) return;
+    this.activeTab.set(tab);
+    void this.loadTab(tab);
+  }
+
+  protected drillIntoCategory(category: CategorySalesRow): void {
+    this.itemCategoryId.set(category.categoryId > 0 ? category.categoryId : null);
+    this.itemQuadrant.set('');
+    this.itemAbc.set('');
+    this.highFoodCostOnly.set(false);
+    this.missingRecipeOnly.set(false);
+    this.activeTab.set('items');
+  }
+
+  protected openMissingRecipes(): void {
+    this.clearItemFilters();
+    this.missingRecipeOnly.set(true);
+    this.activeTab.set('items');
+    void this.loadTab('items');
+  }
+
+  protected setItemCategory(value: string): void {
+    const parsed = value ? Number(value) : null;
+    this.itemCategoryId.set(parsed && Number.isFinite(parsed) ? parsed : null);
+  }
+
+  protected toggleQuadrant(q: SalesQuadrant): void {
+    this.itemQuadrant.set(this.itemQuadrant() === q ? '' : q);
+  }
+
+  protected clearItemFilters(): void {
+    this.itemSearch.set('');
+    this.itemCategoryId.set(null);
+    this.itemQuadrant.set('');
+    this.itemAbc.set('');
+    this.highFoodCostOnly.set(false);
+    this.missingRecipeOnly.set(false);
+  }
+
+  protected openDrawer(sale: SalesReceipt): void {
+    this.drawerReceiptId.set(sale.id);
   }
 
   protected quantityOf(sale: SalesReceipt): number {
     return sale.lines.filter((l) => l.onBill).reduce((sum, l) => sum + l.quantity, 0);
   }
 
-  protected toggle(id: string): void {
-    this.open.update((open) => {
-      const next = new Set(open);
-      if (!next.delete(id)) {
-        next.add(id);
-      }
-      return next;
-    });
+  protected branchNameOf(branchId?: string): string | null {
+    if (!branchId) return null;
+    const found = this.overview()?.branchScope?.branches.find((b) => b.id === branchId);
+    return found ? found.name : null;
+  }
+
+  protected formatDelta(value: number): string {
+    const sign = value > 0 ? '+' : '';
+    return `${sign}${value.toFixed(1)}%`;
   }
 
   protected async enterDay(): Promise<void> {
@@ -271,7 +1650,6 @@ export class SalesPage {
           data: { menu, today: await this.businessDay.today() },
           width: '760px',
           maxWidth: '96vw',
-          // A day's items take a while to type: only Cancel or Save closes it.
           disableClose: true,
         })
         .afterClosed(),
@@ -280,7 +1658,7 @@ export class SalesPage {
       this.notify.info(
         `Sales of ${sale.businessDate} saved: ${this.quantityOf(sale)} sold, ${this.company.money(sale.subtotal)} at menu prices, their stock taken.`,
       );
-      await this.load();
+      await this.loadAll();
     }
   }
 
@@ -295,25 +1673,183 @@ export class SalesPage {
         .afterClosed(),
     );
     if (imported) {
-      await this.load();
+      await this.loadAll();
     }
   }
 
   protected async voidSale(sale: SalesReceipt): Promise<void> {
     const what = sale.source === 'DailySummary' || !sale.reference ? `the sales of ${sale.businessDate}` : `sale ${sale.reference}`;
     if ((await this.approvals.delete('Sale', sale.id, what)) === 'Applied') {
-      await this.load();
+      if (this.drawerReceiptId() === sale.id) {
+        this.drawerReceiptId.set(null);
+      }
+      await this.loadAll();
     }
   }
 
-  private async load(): Promise<void> {
+  protected exportCsv(): void {
+    const tab = this.activeTab();
+    const lines: string[][] = [];
+    if (tab === 'daily' && this.report()) {
+      lines.push(['Business Date', 'Source', 'Entered By', 'Status', 'Quantity', 'Subtotal (Menu Prices)']);
+      for (const s of this.report()!.receipts) {
+        lines.push([
+          s.businessDate,
+          s.source,
+          s.enteredBy,
+          s.voidedAtUtc ? 'Voided' : 'Active',
+          String(this.quantityOf(s)),
+          s.subtotal.toFixed(2),
+        ]);
+      }
+    } else if (tab === 'categories' && this.categoriesReport()) {
+      lines.push(['Category', 'Category (AR)', 'Active Items', 'Qty Sold', 'Revenue', 'Sales Mix %', 'Food Cost', 'Food Cost %', 'Contribution Margin', 'Trend %']);
+      for (const c of this.categoriesReport()!.categories) {
+        lines.push([
+          c.name, c.nameAr ?? '', String(c.activeItemsCount), String(c.qtySold), c.revenue.toFixed(2),
+          c.salesMixPercent.toFixed(1), c.foodCost.toFixed(2), c.foodCostPercent?.toFixed(1) ?? '',
+          c.contributionMargin.toFixed(2), c.trendPercent?.toFixed(1) ?? '',
+        ]);
+      }
+    } else if (tab === 'items' && this.itemsReport()) {
+      lines.push(['Code', 'Item', 'Item (AR)', 'Category', 'Qty Sold', 'Sales Mix %', 'Unit Price', 'Revenue', 'Unit Cost', 'Total Cost', 'Food Cost %', 'Unit Margin', 'Total Margin', 'Trend %', 'ABC', 'Quadrant']);
+      for (const i of this.itemsReport()!.items) {
+        lines.push([
+          i.itemCode, i.name, i.nameAr ?? '', i.category, String(i.qtySold), i.salesMixPercent.toFixed(1),
+          i.unitMenuPrice.toFixed(2), i.revenue.toFixed(2), i.unitRecipeCost?.toFixed(2) ?? '', i.totalFoodCost?.toFixed(2) ?? '',
+          i.foodCostPercent?.toFixed(1) ?? '', i.unitMargin?.toFixed(2) ?? '', i.totalContributionMargin?.toFixed(2) ?? '',
+          i.trendPercent?.toFixed(1) ?? '', i.abcClass, i.quadrant ?? 'Uncosted',
+        ]);
+      }
+    } else if (tab === 'branches' && this.branchesReport()) {
+      lines.push(['Branch', 'Branch (AR)', 'Active Days', 'Qty Sold', 'Revenue', 'Share %', 'Daily Average', 'Food Cost', 'Food Cost %', 'Contribution Margin', 'Top Category', 'Top Item']);
+      for (const b of this.branchesReport()!.branches) {
+        lines.push([
+          b.name, b.nameAr ?? '', String(b.daysEntered), String(b.qtySold), b.revenue.toFixed(2),
+          b.sharePercent.toFixed(1), b.dailyAverage.toFixed(2), b.foodCost.toFixed(2),
+          b.foodCostPercent?.toFixed(1) ?? '', b.contributionMargin.toFixed(2), b.topCategory ?? '', b.topItem ?? '',
+        ]);
+      }
+    }
+    if (lines.length <= 1) return;
+    const csv = '\uFEFF' + lines.map((row) => row.map(csvCell).join(',')).join('\r\n');
+    saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `sales-${tab}-${this.from()}-to-${this.to()}.csv`);
+  }
+
+  private async loadAll(): Promise<void> {
+    const from = this.from();
+    const to = this.to();
+    if (!from || !to) return;
+    this.loading.set(true);
+    this.error.set(null);
+    const branch = this.branchId() || null;
+
     try {
-      this.report.set(await firstValueFrom(this.api.sales(this.from(), this.to())));
-      this.error.set(null);
+      const ovCall = typeof this.api.salesOverview === 'function'
+        ? firstValueFrom(this.api.salesOverview(from, to, { branchId: branch })).catch(() => null)
+        : Promise.resolve(null);
+
+      const salesCall = firstValueFrom(
+        this.api.sales(from, to, branch ? { branchId: branch } : { allBranches: true }),
+      );
+
+      const [ov, salesReport] = await Promise.all([ovCall, salesCall]);
+      this.overview.set(ov);
+      this.report.set(salesReport);
+      // Clear cached secondary tabs so they refresh for the new period/branch.
+      this.categoriesReport.set(null);
+      this.itemsReport.set(null);
+      this.branchesReport.set(null);
+      if (this.activeTab() === 'items') {
+        this.reloadTick.update((n) => n + 1);
+      }
+      await this.loadTab(this.activeTab());
     } catch (error) {
       this.error.set(errorMessage(error, 'The sales could not be loaded.'));
     } finally {
       this.loading.set(false);
+    }
+  }
+
+  private async loadTab(tab: SalesTab): Promise<void> {
+    const from = this.from();
+    const to = this.to();
+    const branch = this.branchId() || null;
+    if (!from || !to) return;
+
+    if (tab === 'daily') return;
+
+    if (tab === 'categories' && typeof this.api.salesCategories === 'function') {
+      if (this.categoriesReport()) return;
+      this.tabLoading.set(true);
+      try {
+        this.categoriesReport.set(await firstValueFrom(this.api.salesCategories(from, to, { branchId: branch })));
+      } catch (error) {
+        this.notify.error(error, 'Category analytics could not be loaded.');
+      } finally {
+        this.tabLoading.set(false);
+      }
+    } else if (tab === 'items') {
+      // Load categories in background for the category dropdown if not loaded yet.
+      // Item rows themselves are loaded reactively by the effect() above.
+      if (!this.categoriesReport() && typeof this.api.salesCategories === 'function') {
+        void firstValueFrom(this.api.salesCategories(from, to, { branchId: branch }))
+          .then((cr) => this.categoriesReport.set(cr))
+          .catch(() => undefined);
+      }
+    } else if (tab === 'branches' && typeof this.api.salesBranches === 'function') {
+      if (this.branchesReport()) return;
+      this.tabLoading.set(true);
+      try {
+        this.branchesReport.set(await firstValueFrom(this.api.salesBranches(from, to, { branchId: branch })));
+      } catch (error) {
+        this.notify.error(error, 'Branch analytics could not be loaded.');
+      } finally {
+        this.tabLoading.set(false);
+      }
+    }
+  }
+
+  private async loadItems(
+    from: string,
+    to: string,
+    branchId: string | null,
+    categoryId: number | null,
+    search: string,
+    quadrant: string,
+    abcClass: string,
+    highFoodCostOnly: boolean,
+    missingRecipeOnly: boolean,
+    sort: SortState<ItemSortKey>,
+  ): Promise<void> {
+    if (typeof this.api.salesItems !== 'function') return;
+    const seq = ++this.itemRequestSeq;
+    this.tabLoading.set(true);
+    try {
+      const result = await firstValueFrom(
+        this.api.salesItems(from, to, {
+          branchId,
+          categoryId,
+          search,
+          quadrant: quadrant || undefined,
+          abcClass: abcClass || undefined,
+          highFoodCostOnly,
+          missingRecipeOnly,
+          sort: sort.key,
+          descending: sort.direction === -1,
+        }),
+      );
+      if (seq === this.itemRequestSeq) {
+        this.itemsReport.set(result);
+      }
+    } catch (error) {
+      if (seq === this.itemRequestSeq) {
+        this.notify.error(error, 'Item analytics could not be loaded.');
+      }
+    } finally {
+      if (seq === this.itemRequestSeq) {
+        this.tabLoading.set(false);
+      }
     }
   }
 }

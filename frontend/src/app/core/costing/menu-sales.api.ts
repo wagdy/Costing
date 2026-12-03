@@ -221,6 +221,198 @@ export interface SalesReceipt {
   enteredAtUtc: string;
   voidedAtUtc: string | null;
   voidedBy: string | null;
+  branchId?: string;
+}
+
+export interface SalesBranchChoice {
+  id: string;
+  name: string;
+  nameAr: string | null;
+  type: 'Restaurant' | 'CentralKitchen' | 'CentralWarehouse';
+  isDefault: boolean;
+}
+
+export interface SalesBranchScope {
+  isMultiBranch: boolean;
+  canChooseBranch: boolean;
+  selectedBranchId: string | null;
+  branches: SalesBranchChoice[];
+}
+
+export interface SalesVoidedSummary {
+  count: number;
+  value: number;
+}
+
+export interface SalesOverviewAnalytics {
+  from: string;
+  to: string;
+  previousFrom: string;
+  previousTo: string;
+  periodDays: number;
+  totalSales: number;
+  totalItemsSold: number;
+  activeDays: number;
+  dailyAverage: number;
+  theoreticalFoodCost: number;
+  foodCostPercent: number | null;
+  foodCostTargetPercent: number;
+  totalContributionMargin: number;
+  contributionMarginPercent: number | null;
+  uncostedItemsCount: number;
+  uncostedRevenue: number;
+  voided: SalesVoidedSummary;
+  revenueDeltaPercent: number | null;
+  itemsDeltaPercent: number | null;
+  dailyAverageDeltaPercent: number | null;
+  foodCostPercentDelta: number | null;
+  marginDeltaPercent: number | null;
+  branchScope: SalesBranchScope;
+}
+
+export interface CategorySalesRow {
+  categoryId: number;
+  name: string;
+  nameAr: string | null;
+  displayOrder: number;
+  activeItemsCount: number;
+  qtySold: number;
+  revenue: number;
+  salesMixPercent: number;
+  foodCost: number;
+  foodCostPercent: number | null;
+  contributionMargin: number;
+  marginPercent: number | null;
+  trendPercent: number | null;
+  uncostedItemsCount: number;
+}
+
+export interface CategorySalesAnalytics {
+  from: string;
+  to: string;
+  foodCostTargetPercent: number;
+  totalRevenue: number;
+  totalFoodCost: number;
+  totalContributionMargin: number;
+  totalQtySold: number;
+  categories: CategorySalesRow[];
+}
+
+export interface SalesItemHighlight {
+  itemCode: string;
+  name: string;
+  nameAr: string | null;
+  category: string;
+  qtySold: number;
+  revenue: number;
+  contributionMargin: number | null;
+  foodCostPercent: number | null;
+}
+
+export type SalesQuadrant = 'Star' | 'Plowhorse' | 'Puzzle' | 'Dog';
+export type SalesAbcClass = 'A' | 'B' | 'C';
+
+export interface ItemSalesRow {
+  menuItemId: number;
+  variantId: number | null;
+  itemCode: string;
+  name: string;
+  nameAr: string | null;
+  categoryId: number;
+  category: string;
+  categoryAr: string | null;
+  qtySold: number;
+  salesMixPercent: number;
+  popularityPercent: number;
+  unitMenuPrice: number;
+  revenue: number;
+  unitRecipeCost: number | null;
+  totalFoodCost: number | null;
+  foodCostPercent: number | null;
+  unitMargin: number | null;
+  totalContributionMargin: number | null;
+  trendPercent: number | null;
+  hasRecipe: boolean;
+  missingPrices: boolean;
+  isUncosted: boolean;
+  abcClass: SalesAbcClass;
+  quadrant: SalesQuadrant | null;
+}
+
+export interface ItemSalesAnalytics {
+  from: string;
+  to: string;
+  categoryId: number | null;
+  categoryName: string | null;
+  thresholdScope: 'Menu' | 'Category';
+  foodCostTargetPercent: number;
+  popularityThresholdPercent: number | null;
+  averageContributionMargin: number | null;
+  totalItemsCount: number;
+  filteredItemsCount: number;
+  costedItemsCount: number;
+  uncostedItemsCount: number;
+  highFoodCostCount: number;
+  topProfitItem: SalesItemHighlight | null;
+  topVolumeItem: SalesItemHighlight | null;
+  highestCostAlert: SalesItemHighlight | null;
+  items: ItemSalesRow[];
+}
+
+export interface SalesItemsQuery {
+  branchId?: string | null;
+  categoryId?: number | null;
+  search?: string;
+  quadrant?: string;
+  abcClass?: string;
+  highFoodCostOnly?: boolean;
+  missingRecipeOnly?: boolean;
+  sort?: string;
+  descending?: boolean;
+}
+
+export interface BranchDailyPoint {
+  date: string;
+  qtySold: number;
+  revenue: number;
+  foodCost: number;
+  contributionMargin: number;
+}
+
+export interface BranchSalesRow {
+  branchId: string;
+  name: string;
+  nameAr: string | null;
+  type: 'Restaurant' | 'CentralKitchen' | 'CentralWarehouse';
+  isDefault: boolean;
+  daysEntered: number;
+  qtySold: number;
+  revenue: number;
+  sharePercent: number;
+  dailyAverage: number;
+  foodCost: number;
+  foodCostPercent: number | null;
+  contributionMargin: number;
+  marginPercent: number | null;
+  trendPercent: number | null;
+  topCategory: string | null;
+  topCategoryAr: string | null;
+  topItem: string | null;
+  topItemAr: string | null;
+  dailySeries: BranchDailyPoint[];
+}
+
+export interface BranchSalesAnalytics {
+  from: string;
+  to: string;
+  isMultiBranch: boolean;
+  foodCostTargetPercent: number;
+  totalRevenue: number;
+  totalQtySold: number;
+  totalFoodCost: number;
+  totalContributionMargin: number;
+  dates: string[];
+  branches: BranchSalesRow[];
 }
 
 export interface SalesTotals {
@@ -414,8 +606,49 @@ export class MenuSalesApi {
     return this.http.post<MenuImportResult>('/api/menu/import', form);
   }
 
-  sales(from: string, to: string): Observable<SalesReport> {
-    return this.http.get<SalesReport>('/api/sales', { params: { from, to } });
+  sales(from: string, to: string, options?: { branchId?: string | null; allBranches?: boolean }): Observable<SalesReport> {
+    const params: Record<string, string | boolean> = { from, to };
+    if (options?.branchId) {
+      params['branchId'] = options.branchId;
+    } else if (options?.allBranches) {
+      params['allBranches'] = true;
+    }
+    return this.http.get<SalesReport>('/api/sales', { params });
+  }
+
+  salesOverview(from: string, to: string, options?: { branchId?: string | null; categoryId?: number | null; search?: string }): Observable<SalesOverviewAnalytics> {
+    const params: Record<string, string | number> = { from, to };
+    if (options?.branchId) params['branchId'] = options.branchId;
+    if (options?.categoryId) params['categoryId'] = options.categoryId;
+    if (options?.search?.trim()) params['search'] = options.search.trim();
+    return this.http.get<SalesOverviewAnalytics>('/api/sales/analytics/overview', { params });
+  }
+
+  salesCategories(from: string, to: string, options?: { branchId?: string | null; search?: string }): Observable<CategorySalesAnalytics> {
+    const params: Record<string, string> = { from, to };
+    if (options?.branchId) params['branchId'] = options.branchId;
+    if (options?.search?.trim()) params['search'] = options.search.trim();
+    return this.http.get<CategorySalesAnalytics>('/api/sales/analytics/categories', { params });
+  }
+
+  salesItems(from: string, to: string, query?: SalesItemsQuery): Observable<ItemSalesAnalytics> {
+    const params: Record<string, string | number | boolean> = { from, to };
+    if (query?.branchId) params['branchId'] = query.branchId;
+    if (query?.categoryId) params['categoryId'] = query.categoryId;
+    if (query?.search?.trim()) params['search'] = query.search.trim();
+    if (query?.quadrant) params['quadrant'] = query.quadrant;
+    if (query?.abcClass) params['abcClass'] = query.abcClass;
+    if (query?.highFoodCostOnly) params['highFoodCostOnly'] = true;
+    if (query?.missingRecipeOnly) params['missingRecipeOnly'] = true;
+    if (query?.sort) params['sort'] = query.sort;
+    if (query?.descending !== undefined) params['descending'] = query.descending;
+    return this.http.get<ItemSalesAnalytics>('/api/sales/analytics/items', { params });
+  }
+
+  salesBranches(from: string, to: string, options?: { branchId?: string | null }): Observable<BranchSalesAnalytics> {
+    const params: Record<string, string> = { from, to };
+    if (options?.branchId) params['branchId'] = options.branchId;
+    return this.http.get<BranchSalesAnalytics>('/api/sales/analytics/branches', { params });
   }
 
   // One a day: a day entered already is refused, naming it.

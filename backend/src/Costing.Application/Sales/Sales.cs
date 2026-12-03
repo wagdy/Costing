@@ -44,7 +44,8 @@ public sealed record SalesReceiptDto(
     string EnteredBy,
     DateTime EnteredAtUtc,
     DateTime? VoidedAtUtc,
-    string? VoidedBy)
+    string? VoidedBy,
+    Guid BranchId = default)
 {
     public static SalesReceiptDto From(SalesReceipt r) => new(
         r.Id, r.Reference, r.SoldAtUtc, r.BusinessDate, r.Channel, r.PaymentMethod,
@@ -52,7 +53,7 @@ public sealed record SalesReceiptDto(
                 l.PublicId, l.MenuItemId, l.VariantId, l.MenuItemName, l.VariantName, l.Quantity, l.LineTotal, l.AddOnIds, l.OnBill, l.Voided))
             .ToList(),
         r.BilledSubtotal, r.DiscountAmount, r.DeliveryFee, r.TaxAmount, r.PointsAmount, r.TotalAmount, r.RefundedAmount, r.Notes, r.Source, r.EnteredBy,
-        r.EnteredAtUtc, r.VoidedAtUtc, r.VoidedBy);
+        r.EnteredAtUtc, r.VoidedAtUtc, r.VoidedBy, r.BranchId);
 }
 
 // A period's sales, voided ones listed but not counted. ByPayment: what was charged, less what was
@@ -275,19 +276,28 @@ internal sealed class RefundSaleHandler(ISalesReceiptRepository sales, SaleStock
     }
 }
 
-// The sales of From to To (business days), newest first.
-public sealed record GetSalesQuery(DateOnly From, DateOnly To) : IRequest<SalesReport>;
+// The sales of From to To (business days), newest first. Optional BranchId or AllBranches lets the
+// Sales Intelligence Hub filter or inspect all branches while still enforcing AssignedBranchId.
+public sealed record GetSalesQuery(DateOnly From, DateOnly To, Guid? BranchId = null, bool AllBranches = false) : IRequest<SalesReport>;
 
-internal sealed class GetSalesHandler(ISalesReceiptRepository sales, ICurrentBranch branch) : IRequestHandler<GetSalesQuery, SalesReport>
+internal sealed class GetSalesHandler(ISalesReceiptRepository sales, ICurrentBranch branch, IBranchRequest? asking = null) : IRequestHandler<GetSalesQuery, SalesReport>
 {
     public async Task<SalesReport> Handle(GetSalesQuery request, CancellationToken cancellationToken)
     {
         if (request.To < request.From)
             throw new DomainException("The period ends before it starts.");
-        if (request.To.DayNumber - request.From.DayNumber > 92)
-            throw new DomainException("Show three months of sales at most.");
-        // The branch's own, when the company has several.
-        var receipts = await branch.NarrowAsync(await sales.GetForDaysAsync(request.From, request.To, cancellationToken), cancellationToken);
+        if (request.To.DayNumber - request.From.DayNumber > 366)
+            throw new DomainException("Show one year of sales at most.");
+        var loaded = await sales.GetForDaysAsync(request.From, request.To, cancellationToken);
+        IReadOnlyList<SalesReceipt> receipts;
+        if (asking?.AssignedBranchId is { } own)
+            receipts = loaded.Where(r => r.BranchId == own).ToList();
+        else if (request.BranchId is { } chosen)
+            receipts = loaded.Where(r => r.BranchId == chosen).ToList();
+        else if (request.AllBranches)
+            receipts = loaded;
+        else
+            receipts = await branch.NarrowAsync(loaded, cancellationToken);
         var counted = receipts.Where(r => !r.IsVoided).ToList();
         var totals = new SalesTotals(
             counted.Count, counted.Sum(r => r.Lines.Where(l => l.OnBill).Sum(l => l.Quantity)), counted.Sum(r => r.BilledSubtotal),

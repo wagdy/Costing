@@ -13,6 +13,7 @@ using Costing.Domain.Access;
 using Costing.Domain.Common;
 using Costing.Infrastructure.Excel;
 using Costing.Infrastructure.Identity;
+using Costing.Infrastructure.Reports;
 
 namespace Costing.Api.Controllers;
 
@@ -172,16 +173,88 @@ public sealed record AddRecipesToMenuRequest(IReadOnlyList<RecipeToMenu>? Recipe
 [Route("api/sales")]
 [Authorize(Policy = Permissions.InventoryView)]
 [CostingTab(CostingTabs.Sales)]
-public sealed class SalesController(ISender sender, IBusinessCalendar calendar) : ControllerBase
+public sealed class SalesController(ISender sender, IBusinessCalendar calendar, SalesAnalyticsService analytics) : ControllerBase
 {
     private const int MaxImportBytes = 10 * 1024 * 1024;
 
     // A period's sales, a week to today unless asked.
     [HttpGet]
-    public Task<SalesReport> GetSales([FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken cancellationToken)
+    public Task<SalesReport> GetSales(
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] Guid? branchId,
+        [FromQuery] bool allBranches,
+        CancellationToken cancellationToken)
     {
         var today = calendar.BusinessDateOf(DateTime.UtcNow);
-        return sender.Send(new GetSalesQuery(from ?? today.AddDays(-6), to ?? today), cancellationToken);
+        return sender.Send(new GetSalesQuery(from ?? today.AddDays(-6), to ?? today, branchId, allBranches), cancellationToken);
+    }
+
+    // ---- Sales Intelligence Hub analytics (read-only) ----
+
+    [HttpGet("analytics/overview")]
+    public Task<SalesOverviewAnalytics> GetOverviewAnalytics(
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] Guid? branchId,
+        [FromQuery] int? categoryId,
+        [FromQuery] string? search,
+        CancellationToken cancellationToken)
+    {
+        var (start, end) = DefaultRange(from, to);
+        return analytics.GetOverviewAsync(start, end, branchId, categoryId, search, cancellationToken);
+    }
+
+    [HttpGet("analytics/categories")]
+    public Task<CategorySalesAnalytics> GetCategoryAnalytics(
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] Guid? branchId,
+        [FromQuery] string? search,
+        CancellationToken cancellationToken)
+    {
+        var (start, end) = DefaultRange(from, to);
+        return analytics.GetCategoriesAsync(start, end, branchId, search, cancellationToken);
+    }
+
+    [HttpGet("analytics/items")]
+    public Task<ItemSalesAnalytics> GetItemAnalytics(
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] Guid? branchId,
+        [FromQuery] int? categoryId,
+        [FromQuery] string? search,
+        [FromQuery] string? quadrant,
+        [FromQuery] string? abcClass,
+        [FromQuery] bool highFoodCostOnly,
+        [FromQuery] bool missingRecipeOnly,
+        [FromQuery] string? sort,
+        [FromQuery] bool descending = true,
+        CancellationToken cancellationToken = default)
+    {
+        var (start, end) = DefaultRange(from, to);
+        return analytics.GetItemsAsync(
+            start,
+            end,
+            new SalesItemsFilter(branchId, categoryId, search, quadrant, abcClass, highFoodCostOnly, missingRecipeOnly, sort, descending),
+            cancellationToken);
+    }
+
+    [HttpGet("analytics/branches")]
+    public Task<BranchSalesAnalytics> GetBranchAnalytics(
+        [FromQuery] DateOnly? from,
+        [FromQuery] DateOnly? to,
+        [FromQuery] Guid? branchId,
+        CancellationToken cancellationToken)
+    {
+        var (start, end) = DefaultRange(from, to);
+        return analytics.GetBranchesAsync(start, end, branchId, cancellationToken);
+    }
+
+    private (DateOnly From, DateOnly To) DefaultRange(DateOnly? from, DateOnly? to)
+    {
+        var today = calendar.BusinessDateOf(DateTime.UtcNow);
+        return (from ?? today.AddDays(-6), to ?? today);
     }
 
     // Its id is made by the app: a retry after a lost answer records it once.
