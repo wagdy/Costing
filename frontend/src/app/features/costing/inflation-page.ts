@@ -13,6 +13,7 @@ import { firstValueFrom } from 'rxjs';
 import { CostingApi, MaterialCost } from '../../core/costing/costing.api';
 import { InflationReport, InflationScenario, IntelligenceApi, SimulatedItem, SimulatedItemKind } from '../../core/costing/intelligence.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, enumParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -365,6 +366,13 @@ export class InflationPage {
   private asked = 0;
 
   constructor() {
+    bindViewState({
+      query: {
+        q: strParam(this.search),
+        kind: enumParam(this.kind, 'Dish', ['Dish', 'OffMenuRecipe', 'PrepItem']),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const scenario = this.scenario();
       untracked(() => {

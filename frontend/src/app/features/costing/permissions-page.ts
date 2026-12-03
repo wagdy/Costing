@@ -9,6 +9,7 @@ import { firstValueFrom } from 'rxjs';
 import { CostingTab, costingTabs } from '../../core/costing/costing-tabs';
 import { MenuSalesApi, UserTabs } from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { NotifyService } from '../../core/ui/notify.service';
 import { roleLabels } from '../../core/users/users.api';
 
@@ -184,6 +185,7 @@ export class PermissionsPage {
   protected readonly error = signal<string | null>(null);
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
   }
 

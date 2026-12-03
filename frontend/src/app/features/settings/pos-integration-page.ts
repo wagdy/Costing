@@ -7,6 +7,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, enumParam } from '../../core/navigation/view-state';
 import { PosIntegration, PosIntegrationApi, PosKey, PosSyncLog, PosSyncOutcome } from '../../core/settings/pos-integration';
 import { NotifyService } from '../../core/ui/notify.service';
 import { SubNav } from '../shared/sub-nav';
@@ -302,6 +303,13 @@ export class PosIntegrationPage implements OnInit, OnDestroy {
   // The log comes in as the POS calls: looked at again every 20 seconds while the page is open.
   // Only while the page is seen: a hidden tab asks nothing.
   private readonly timer = setInterval(() => document.visibilityState === 'visible' && void this.load(false), 20_000);
+
+  constructor() {
+    bindViewState({
+      query: { filter: enumParam(this.filter, 'all', ['all', 'problems', 'reports']) },
+      loading: () => this.loading() || !this.state(),
+    });
+  }
 
   ngOnInit(): void {
     void this.load();

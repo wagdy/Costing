@@ -17,6 +17,7 @@ import {
   evaluationLabels,
 } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { InfoTip } from './info-tip';
 import { StockCardButton } from './stock-card-dialog';
@@ -287,6 +288,21 @@ export class VariancePage {
   protected readonly error = signal<string | null>(null);
 
   constructor() {
+    bindViewState({
+      query: {
+        range: {
+          signal: this.request,
+          defaultValue: { from: null, to: null },
+          parse: (raw) => {
+            const [from, to] = raw.split(',');
+            return { from: from || null, to: to || null };
+          },
+          serialize: (v) => (!v.from && !v.to ? null : `${v.from ?? ''},${v.to ?? ''}`),
+          equals: (a, b) => a.from === b.from && a.to === b.to,
+        },
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     void firstValueFrom(this.api.stockCounts())
       .then((counts) => this.counts.set(counts))
       .catch(() => undefined);

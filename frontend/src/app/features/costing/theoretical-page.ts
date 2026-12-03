@@ -20,6 +20,7 @@ import {
   statusLabels,
 } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, enumParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { InfoTip } from './info-tip';
@@ -499,6 +500,13 @@ export class TheoreticalPage {
   protected readonly dirty = computed(() => this.drafts()[this.month()] !== undefined);
 
   constructor() {
+    bindViewState({
+      query: {
+        month: strParam(this.month, this.thisMonth),
+        source: enumParam(this.source, 'Pos', ['Pos', 'Manual']),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const month = this.month();
       const source = this.source();

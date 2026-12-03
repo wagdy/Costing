@@ -10,6 +10,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, RecipeCategory } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { NotifyService } from '../../core/ui/notify.service';
 import { RecipeCategoryDialog, RecipeCategoryDialogData } from './recipe-category-dialog';
 
@@ -166,6 +167,7 @@ export class RecipeCategoriesPage {
   protected moveTo: string | null = null;
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
   }
 

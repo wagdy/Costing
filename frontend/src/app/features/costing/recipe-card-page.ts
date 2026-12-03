@@ -28,6 +28,8 @@ import {
 import { CostingAccess } from '../../core/costing/costing-tabs';
 import { BurdenedRecipeCost, IntelligenceApi, allocationMethodLabels } from '../../core/costing/intelligence.api';
 import { errorMessage } from '../../core/http/error-message';
+import { BackLinkDirective } from '../../core/navigation/back-link.directive';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -85,6 +87,7 @@ const linkKey = (kind: RecipeTargetKind | null, catalogItemId: number | null, va
 @Component({
   selector: 'app-recipe-card-page',
   imports: [
+    BackLinkDirective,
     DatePipe,
     DecimalPipe,
     FormsModule,
@@ -102,7 +105,7 @@ const linkKey = (kind: RecipeTargetKind | null, catalogItemId: number | null, va
   ],
   template: `
     <div class="toolbar no-print">
-      <a mat-button routerLink="/costing/recipes"><mat-icon>arrow_back</mat-icon> All recipes</a>
+      <a mat-button appBackLink="/costing/recipes"><mat-icon>arrow_back</mat-icon> All recipes</a>
       <span class="spacer"></span>
       @if (mode() === 'view' && card(); as c) {
         @if (!c.isDeleted && canEdit() && !pending()) {
@@ -443,7 +446,7 @@ const linkKey = (kind: RecipeTargetKind | null, catalogItemId: number | null, va
         @if (editing()) {
           <div class="toolbar actions no-print">
             <span class="spacer"></span>
-            <a mat-button [routerLink]="mode() === 'edit' ? ['/costing/recipes/recipe', recipeId()] : ['/costing/recipes']">Cancel</a>
+            <a mat-button [appBackLink]="mode() === 'edit' ? ['/costing/recipes/recipe', recipeId()] : ['/costing/recipes']">Cancel</a>
             <button mat-flat-button (click)="save()" [disabled]="!valid() || (mode() === 'edit' && !dirty()) || saving()">
               <mat-icon>save</mat-icon> {{ mode() === 'new' ? 'Create recipe' : 'Save recipe' }}
             </button>
@@ -885,6 +888,7 @@ export class RecipeCardPage {
   });
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.stations.load();
     effect(() => {
       const mode = this.mode();

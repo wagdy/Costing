@@ -13,6 +13,7 @@ import { HrStaffApi } from '../../core/costing/hr-staff.api';
 import { MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { Employee } from '../../core/costing/staff';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Treasury } from './financials';
 
@@ -178,6 +179,7 @@ export class StaffPage {
   protected job = '';
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
   }
 

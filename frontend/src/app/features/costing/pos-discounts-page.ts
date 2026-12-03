@@ -10,6 +10,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { PosAdminApi, PosDiscountRule, PosVisibilityCategory, posDiscountScopes } from '../../core/costing/pos-admin';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { SearchField } from '../shared/search-field';
@@ -121,6 +122,10 @@ export class PosDiscountsPage {
   );
 
   constructor() {
+    bindViewState({
+      query: { q: strParam(this.search) },
+      loading: () => this.loading(),
+    });
     void this.load();
   }
 

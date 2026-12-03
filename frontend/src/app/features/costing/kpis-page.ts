@@ -25,6 +25,7 @@ import {
   kpiLabels,
 } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, nullableStrParam, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -882,6 +883,13 @@ export class KpisPage {
   });
 
   constructor() {
+    bindViewState({
+      query: {
+        month: strParam(this.month, this.thisMonth),
+        branch: nullableStrParam(this.branch),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const month = this.month();
       const branch = this.branch();

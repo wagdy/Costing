@@ -9,6 +9,8 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, PurchaseOrder, purchaseOrderStatusLabels } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { BackLinkDirective } from '../../core/navigation/back-link.directive';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -24,10 +26,10 @@ import { termsLabels, whatsAppText } from './purchase-orders';
 // kitchen), received against an invoice (New invoice, with the order), closed or called off.
 @Component({
   selector: 'app-purchase-order-page',
-  imports: [DatePipe, DecimalPipe, InfoTip, MatButtonModule, MatIconModule, MatProgressBarModule, MatTooltipModule, MoneyPipe, RouterLink],
+  imports: [BackLinkDirective, DatePipe, DecimalPipe, InfoTip, MatButtonModule, MatIconModule, MatProgressBarModule, MatTooltipModule, MoneyPipe, RouterLink],
   template: `
     <div class="toolbar no-print">
-      <a mat-button routerLink="/costing/purchases/orders"><mat-icon>arrow_back</mat-icon> All purchase orders</a>
+      <a mat-button appBackLink="/costing/purchases/orders"><mat-icon>arrow_back</mat-icon> All purchase orders</a>
     </div>
     @if (loading()) {
       <mat-progress-bar mode="indeterminate" />
@@ -418,6 +420,7 @@ export class PurchaseOrderPage {
   );
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     effect(() => {
       const id = this.id();
       untracked(() => void this.load(id));

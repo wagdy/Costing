@@ -14,6 +14,7 @@ import { EmployeePicker } from '../../core/costing/employee-picker';
 import { BreakageEntry, MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { Employee } from '../../core/costing/staff';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Approvals } from './approvals';
@@ -459,6 +460,15 @@ export class WastePage {
   });
 
   constructor() {
+    bindViewState({
+      query: {
+        q: strParam(this.historySearch),
+        reason: strParam(this.historyReason),
+        station: strParam(this.historyStation),
+        sort: sortParam(this.historySort, { key: 'date', direction: -1 }),
+      },
+      loading: () => this.loading(),
+    });
     void this.load();
     void this.stations.load();
   }

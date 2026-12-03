@@ -10,6 +10,7 @@ import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, enumParam } from '../../core/navigation/view-state';
 import { HrIntegration, HrIntegrationApi, HrKey, HrOutboxItem, HrSyncLog, HrSyncOutcome, HrTestResult } from '../../core/settings/hr-integration';
 import { NotifyService } from '../../core/ui/notify.service';
 import { SubNav } from '../shared/sub-nav';
@@ -458,6 +459,13 @@ export class HrIntegrationPage implements OnInit, OnDestroy {
   // The log comes in as the two systems call each other: looked at again every 20 seconds.
   // Only while the page is seen: a hidden tab asks nothing.
   private readonly timer = setInterval(() => document.visibilityState === 'visible' && void this.load(false), 20_000);
+
+  constructor() {
+    bindViewState({
+      query: { filter: enumParam(this.filter, 'all', ['all', 'in', 'out', 'problems']) },
+      loading: () => this.loading() || !this.state(),
+    });
+  }
 
   ngOnInit(): void {
     void this.load(true, true);

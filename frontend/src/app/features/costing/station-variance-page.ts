@@ -15,6 +15,7 @@ import {
   stationStatusLabels,
 } from '../../core/costing/intelligence.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -553,6 +554,18 @@ export class StationVariancePage {
   });
 
   constructor() {
+    const defaultPeriod = periodDays('month');
+    bindViewState({
+      query: {
+        from: strParam(this.from, defaultPeriod.from),
+        to: strParam(this.to, defaultPeriod.to),
+        station: strParam(this.selected),
+        q: strParam(this.search),
+        eval: strParam(this.evaluation),
+        sort: sortParam(this.sort, { key: 'cost', direction: -1 }),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const [from, to] = [this.from(), this.to()];
       untracked(() => void this.load(from, to));

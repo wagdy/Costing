@@ -8,6 +8,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, SupplierPaymentRow } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, numParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { Approvals, pendingLabel } from './approvals';
 import { Treasury, monthBounds } from './financials';
@@ -144,6 +145,13 @@ export class SupplierPaymentsPage {
   protected readonly waiting = computed(() => this.approvals.waitingToBeMade('Treasury').filter((r) => r.summary.startsWith('Supplier payment')));
 
   constructor() {
+    bindViewState({
+      query: {
+        year: numParam(this.year, this.year(), { min: 2000, max: 2100 }),
+        month: numParam(this.month, this.month(), { min: 1, max: 12 }),
+      },
+      loading: () => this.loading(),
+    });
     void this.load();
     void this.approvals.refresh();
   }

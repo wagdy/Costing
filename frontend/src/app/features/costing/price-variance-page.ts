@@ -8,6 +8,7 @@ import { firstValueFrom } from 'rxjs';
 import { CostingAccess } from '../../core/costing/costing-tabs';
 import { IntelligenceApi, PriceVarianceReport, PriceVarianceRow } from '../../core/costing/intelligence.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, setMemory, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -315,6 +316,21 @@ export class PriceVariancePage {
   );
 
   constructor() {
+    const defaultPeriod = periodDays('month');
+    bindViewState({
+      query: {
+        from: strParam(this.from, defaultPeriod.from),
+        to: strParam(this.to, defaultPeriod.to),
+        q: strParam(this.search),
+        cat: strParam(this.category),
+        supplier: strParam(this.supplier),
+        sort: sortParam(this.sort, { key: 'impact', direction: -1 }),
+      },
+      memory: {
+        opened: setMemory(this.opened),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const [from, to] = [this.from(), this.to()];
       untracked(() => void this.load(from, to));

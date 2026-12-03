@@ -13,6 +13,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, PrepItem, ProductionOrder, ProductionPreview, UnitOfMeasure, isRequested } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, numParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -422,6 +423,10 @@ export class ProductionPage {
   });
 
   constructor() {
+    bindViewState({
+      query: { page: numParam(this.ordersPage, 1, { min: 1 }) },
+      loading: () => this.loading(),
+    });
     effect(() => {
       const chosen = this.prepItemIdParam();
       untracked(() => void this.load(chosen));

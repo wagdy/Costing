@@ -5,10 +5,16 @@ import { DestroyRef, Signal, effect, inject, signal, untracked } from '@angular/
 export function debounced<T>(source: Signal<T>, ms = 300): Signal<T> {
   const settled = signal(untracked(source));
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let first = true;
   inject(DestroyRef).onDestroy(() => timer && clearTimeout(timer));
   effect(() => {
     const value = source();
     if (timer) clearTimeout(timer);
+    if (first) {
+      first = false;
+      settled.set(value);
+      return;
+    }
     if (value === '' || value === null || value === undefined) {
       settled.set(value);
       return;

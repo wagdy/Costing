@@ -12,6 +12,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { EndOfDay, EndOfDayApi, EndOfDaySequence, endOfDayStatusLabels } from '../../core/costing/end-of-day.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Approvals } from './approvals';
@@ -239,6 +240,13 @@ export class DailySummariesPage {
   protected readonly canClose = inject(AuthService).can(Permissions.SettingsManage);
 
   constructor() {
+    bindViewState({
+      query: {
+        from: strParam(this.from),
+        to: strParam(this.to),
+      },
+      loading: () => this.loading(),
+    });
     void this.start();
   }
 
@@ -281,8 +289,12 @@ export class DailySummariesPage {
     try {
       const s = await firstValueFrom(this.api.sequence());
       this.sequence.set(s);
-      this.to.set(s.today);
-      this.from.set(addDays(s.today, -30));
+      if (!this.to()) {
+        this.to.set(s.today);
+      }
+      if (!this.from()) {
+        this.from.set(addDays(s.today, -30));
+      }
     } catch (error) {
       this.error.set(errorMessage(error, 'The days could not be loaded.'));
       this.loading.set(false);

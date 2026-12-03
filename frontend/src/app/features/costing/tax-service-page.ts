@@ -10,6 +10,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { CostingApi, FinancialSettings } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { NotifyService } from '../../core/ui/notify.service';
 
 // Tax and service (إعدادات الضريبة والخدمة), a manager's to set. The tax rate is the one every bill is
@@ -96,6 +97,7 @@ export class TaxServicePage {
   protected service: number | null = null;
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
   }
 

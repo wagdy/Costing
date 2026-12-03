@@ -13,6 +13,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, ExpenseItem } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, boolParam, numParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -288,6 +289,16 @@ export class ExpenseItemsPage {
   });
 
   constructor() {
+    bindViewState({
+      query: {
+        q: strParam(this.search),
+        cat: strParam(this.category),
+        archived: boolParam(this.showArchived),
+        sort: sortParam(this.sort, { key: 'name', direction: 1 }),
+        page: numParam(this.pageNumber, 1, { min: 1 }),
+      },
+      loading: () => this.loading(),
+    });
     void this.load();
   }
 

@@ -7,6 +7,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { NotifyService } from '../../core/ui/notify.service';
 import { BranchContext } from '../../core/settings/branch-context';
 import { NewUser, User, UserChange, UsersApi, roleLabels } from '../../core/users/users.api';
@@ -128,6 +129,7 @@ export class UsersPage {
   );
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
   }
 

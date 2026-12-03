@@ -10,6 +10,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { firstValueFrom } from 'rxjs';
 import { ApAgingReport, ApAgingRow, CostingApi } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { isoDay } from './financials';
 import { InfoTip } from './info-tip';
@@ -198,6 +199,10 @@ export class ApAgingPage {
   protected readonly error = signal<string | null>(null);
 
   constructor() {
+    bindViewState({
+      query: { asOf: strParam(this.asOf, this.today) },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const asOf = this.asOf();
       untracked(() => void this.load(asOf));

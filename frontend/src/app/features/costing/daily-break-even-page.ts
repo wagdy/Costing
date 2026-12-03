@@ -10,6 +10,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, DailyBreakEven } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { isoDay } from './financials';
 import { InfoTip } from './info-tip';
@@ -386,6 +387,10 @@ export class DailyBreakEvenPage {
   });
 
   constructor() {
+    bindViewState({
+      query: { date: strParam(this.date, this.today) },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const date = this.date();
       untracked(() => void this.load(date));

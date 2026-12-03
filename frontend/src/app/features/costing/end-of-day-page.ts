@@ -34,6 +34,7 @@ import { HrStaffApi } from '../../core/costing/hr-staff.api';
 import { MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { Employee } from '../../core/costing/staff';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Company } from '../../core/settings/company';
@@ -1899,6 +1900,13 @@ export class EndOfDayPage {
   );
 
   constructor() {
+    bindViewState({
+      query: {
+        date: strParam(this.date),
+        lookup: strParam(this.lookupDate),
+      },
+      loading: () => this.loading(),
+    });
     void this.start();
   }
 

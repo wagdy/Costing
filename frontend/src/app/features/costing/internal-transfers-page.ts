@@ -14,6 +14,7 @@ import { Permissions } from '../../core/auth/permissions';
 import { CostingApi, MaterialCost, UnitOfMeasure, countUnit } from '../../core/costing/costing.api';
 import { InternalTransfer, LocationStock, StockApi, StockPlaces } from '../../core/costing/stock.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -440,6 +441,18 @@ export class InternalTransfersPage {
   });
 
   constructor() {
+    bindViewState({
+      query: {
+        from: strParam(this.fromDay, this.fromDay()),
+        to: strParam(this.toDay, this.toDay()),
+        q: strParam(this.search),
+        fromLoc: strParam(this.fromFilter),
+        toLoc: strParam(this.toFilter),
+        status: strParam(this.statusFilter),
+        stockQ: strParam(this.stockSearch),
+      },
+      loading: () => this.loading(),
+    });
     void this.load();
   }
 

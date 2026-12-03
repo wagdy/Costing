@@ -7,6 +7,7 @@ import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, PurchaseOrderStatus, PurchaseOrderSummary, purchaseOrderStatusLabels } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, enumParam, numParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { FilterOption, FilterSelect } from '../shared/filter-select';
 import { SearchField } from '../shared/search-field';
@@ -247,6 +248,15 @@ export class PurchaseOrdersPage {
   });
 
   constructor() {
+    bindViewState({
+      query: {
+        q: strParam(this.search),
+        status: enumParam(this.status, '', ['', 'Draft', 'Approved', 'PartiallyReceived', 'Completed', 'Cancelled']),
+        supplier: strParam(this.supplier),
+        page: numParam(this.pageNumber, 1, { min: 1 }),
+      },
+      loading: () => this.loading(),
+    });
     void this.load();
     void this.approvals.refresh();
   }

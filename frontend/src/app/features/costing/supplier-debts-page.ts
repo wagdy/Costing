@@ -11,6 +11,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, Supplier, SupplierBalance, SupplierStatement } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { Treasury } from './financials';
 import { showSupplierStatement } from './supplier-statement-dialog';
@@ -225,6 +226,7 @@ export class SupplierDebtsPage {
   protected readonly totalOwed = computed(() => this.owing().reduce((sum, b) => sum + b.balance, 0));
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
   }
 

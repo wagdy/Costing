@@ -13,6 +13,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, ApprovalRequest, MaterialCost, MaterialDirectory, MaterialPage, MaterialQuery, UnitOfMeasure, unitLabels } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, numParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Approvals, pendingLabel } from './approvals';
@@ -375,6 +376,17 @@ export class MaterialsPage {
   private lastQuery = '';
 
   constructor() {
+    bindViewState({
+      query: {
+        cat: strParam(this.category),
+        q: strParam(this.search),
+        unit: strParam(this.unitFilter),
+        station: strParam(this.station),
+        sort: sortParam(this.sort, { key: 'name', direction: 1 }),
+        page: numParam(this.pageNumber, 1, { min: 1 }),
+      },
+      loading: () => this.loading() || this.pageLoading(),
+    });
     void this.loadDirectory();
     void this.stations.load();
     // The page shown, asked for whenever what is shown changes; another category, search, filter
@@ -383,13 +395,14 @@ export class MaterialsPage {
       const query = this.query();
       const page = this.pageNumber();
       const key = JSON.stringify(query);
-      if (key !== this.lastQuery) {
+      if (this.lastQuery && key !== this.lastQuery) {
         this.lastQuery = key;
         if (page !== 1) {
           untracked(() => this.pageNumber.set(1));
           return;
         }
       }
+      this.lastQuery = key;
       if (this.view() === 'directory') {
         untracked(() => this.result.set(null));
         return;

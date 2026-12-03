@@ -13,6 +13,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApprovalRequest, CostingApi, PurchaseInvoiceSummary, paymentMethodLabels, paymentStatusLabels } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, boolParam, numParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { Approvals, pendingLabel } from './approvals';
 import { Treasury } from './financials';
@@ -286,14 +287,41 @@ export class InvoicesPage {
   protected readonly paged = computed(() => pageOf(this.shown(), this.pageNumber(), PageSize));
 
   constructor() {
+    const defaultPeriod = periodDays('month');
+    bindViewState({
+      query: {
+        from: strParam(this.from, defaultPeriod.from),
+        to: strParam(this.to, defaultPeriod.to),
+        q: strParam(this.search),
+        supplier: strParam(this.supplier),
+        contents: strParam(this.contents),
+        payment: strParam(this.payment),
+        voided: boolParam(this.showVoided),
+        sort: sortParam(this.sort, { key: 'date', direction: -1 }),
+        page: numParam(this.pageNumber, 1, { min: 1 }),
+      },
+      loading: () => this.loading(),
+    });
     // Another period: its invoices fetched; another filter or sort: back to the first page.
     effect(() => {
       this.from();
       this.to();
       untracked(() => void this.load());
     });
+    let initialized = false;
     effect(() => {
-      this.shown();
+      this.from();
+      this.to();
+      this.search();
+      this.supplier();
+      this.contents();
+      this.payment();
+      this.showVoided();
+      this.sort();
+      if (!initialized) {
+        initialized = true;
+        return;
+      }
       untracked(() => this.pageNumber.set(1));
     });
   }

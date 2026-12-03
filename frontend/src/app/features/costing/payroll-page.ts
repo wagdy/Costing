@@ -17,6 +17,7 @@ import { HrStaffApi, HrStatus, PayrollRun, StaffDeduction, StaffDeductionKind, d
 import { MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { Employee } from '../../core/costing/staff';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, nullableStrParam, numParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -347,6 +348,14 @@ export class PayrollPage {
   private deductionId = crypto.randomUUID();
 
   constructor() {
+    bindViewState({
+      query: {
+        year: numParam(this.year, this.year(), { min: 2000, max: 2100 }),
+        month: numParam(this.month, this.month(), { min: 1, max: 12 }),
+        employee: nullableStrParam(this.employeeId),
+      },
+      loading: () => this.loadingRuns(),
+    });
     void this.load();
   }
 

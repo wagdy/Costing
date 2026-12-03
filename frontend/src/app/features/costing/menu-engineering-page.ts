@@ -9,6 +9,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { firstValueFrom } from 'rxjs';
 import { IntelligenceApi, MenuClass, MenuEngineeringReport, MenuEngineeringRow, menuClassLabels } from '../../core/costing/intelligence.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, nullableStrParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -444,6 +445,18 @@ export class MenuEngineeringPage {
   );
 
   constructor() {
+    const defaultPeriod = periodDays('month');
+    bindViewState({
+      query: {
+        from: strParam(this.from, defaultPeriod.from),
+        to: strParam(this.to, defaultPeriod.to),
+        cat: nullableStrParam(this.category),
+        q: strParam(this.search),
+        klass: strParam(this.klass),
+        sort: sortParam(this.sort, { key: 'contribution', direction: -1 }),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const [from, to, category] = [this.from(), this.to(), this.category()];
       untracked(() => void this.load(from, to, category));

@@ -24,6 +24,7 @@ import {
 import { NotifyService } from '../../core/ui/notify.service';
 import { InfoTip } from './info-tip';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, numParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { Approvals, pendingLabel } from './approvals';
 import { FilterOption, FilterSelect } from '../shared/filter-select';
 import { SearchField } from '../shared/search-field';
@@ -426,6 +427,16 @@ export class CountsPage {
   protected readonly pagedDone = computed(() => pageOf(this.shownDone(), this.donePage(), PageSize));
 
   constructor() {
+    bindViewState({
+      query: {
+        q: strParam(this.search),
+        kind: strParam(this.kind),
+        status: strParam(this.status),
+        sort: sortParam(this.sort, { key: 'date', direction: -1 }),
+        page: numParam(this.donePage, 1, { min: 1 }),
+      },
+      loading: () => this.loading(),
+    });
     void this.load();
   }
 

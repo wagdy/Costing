@@ -1344,6 +1344,7 @@ import { EndOfDay, EndOfDayApi, EndOfDayInvoice, EndOfDayInvoiceKind } from '../
 import { MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { Employee } from '../../core/costing/staff';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { AdvanceEntry, AdvanceFields, advanceProblems, newAdvance } from './advance-fields';
@@ -2113,6 +2114,7 @@ export class PurchaseBatchPage {
   protected readonly checks = new FormChecks(() => this.missing());
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     // Kept in this browser as it is typed, until it is sent.
     effect(() => {
       this.headerVersion();

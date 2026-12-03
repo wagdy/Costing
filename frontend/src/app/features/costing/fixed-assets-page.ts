@@ -15,6 +15,7 @@ import {
   fixedAssetStatusLabels,
 } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, numParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -493,6 +494,17 @@ export class FixedAssetsPage {
   );
 
   constructor() {
+    bindViewState({
+      query: {
+        year: numParam(this.year, this.year(), { min: 2000, max: 2100 }),
+        month: numParam(this.month, this.month(), { min: 1, max: 12 }),
+        q: strParam(this.search),
+        cat: strParam(this.category),
+        status: strParam(this.status),
+        sort: sortParam(this.sort, { key: 'code', direction: 1 }),
+      },
+      loading: () => this.loading(),
+    });
     void this.load();
     void this.approvals.refresh();
   }

@@ -6,6 +6,8 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, PurchaseInvoice } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { BackLinkDirective } from '../../core/navigation/back-link.directive';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { Approvals } from './approvals';
 import { InvoiceView } from './invoice-view';
 
@@ -14,10 +16,10 @@ import { InvoiceView } from './invoice-view';
 // for a manager, after a manager's approval for anyone else, the invoice locked until then.
 @Component({
   selector: 'app-invoice-page',
-  imports: [InvoiceView, MatButtonModule, MatIconModule, MatProgressBarModule, RouterLink],
+  imports: [BackLinkDirective, InvoiceView, MatButtonModule, MatIconModule, MatProgressBarModule, RouterLink],
   template: `
     <div class="toolbar no-print">
-      <a mat-button routerLink="/costing/purchases/invoices"><mat-icon>arrow_back</mat-icon> All invoices</a>
+      <a mat-button appBackLink="/costing/purchases/invoices"><mat-icon>arrow_back</mat-icon> All invoices</a>
     </div>
     @if (loading()) {
       <mat-progress-bar mode="indeterminate" />
@@ -78,6 +80,7 @@ export class InvoicePage {
   protected readonly error = signal<string | null>(null);
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     effect(() => {
       const id = this.id();
       untracked(() => void this.load(id));

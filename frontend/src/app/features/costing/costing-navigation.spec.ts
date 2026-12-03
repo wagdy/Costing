@@ -36,13 +36,13 @@ describe('the costing navigation', () => {
     expect(purchases.children!.find((r) => r.path === 'expense-items')!.redirectTo).toBe('/costing/expense-items');
   });
 
-  it('gathers the reports under Reports, the live day first, and sends their old addresses there', () => {
+  it('gathers the reports under Reports, spending first, and sends the old live address to POS', () => {
     const costing = find(routes, 'costing')!;
     const reports = costing.children!.find((r) => r.path === 'reports')!;
     expect(reports.loadComponent).toBeDefined();
     expect(reports.children!.map((r) => [r.path, r.redirectTo ?? (r.loadComponent ? 'page' : undefined)])).toEqual([
-      ['', 'live'],
-      ['live', 'page'],
+      ['', 'spending'],
+      ['live', '/costing/pos/live'],
       ['spending', 'page'],
       ['treasury', 'page'],
       ['theoretical', 'page'],
@@ -186,7 +186,7 @@ describe('the costing navigation', () => {
     expect(route.canActivate).toHaveLength(1);
   });
 
-  it('opens Reports on the live daily sales, then the spending and the food cost reports', async () => {
+  it('opens Reports on spending and the food cost reports (live daily sales lives under POS)', async () => {
     TestBed.configureTestingModule({ providers: [provideRouter([])] });
     const fixture = TestBed.createComponent(CostingReportsShell);
     await fixture.whenStable();
@@ -200,7 +200,6 @@ describe('the costing navigation', () => {
       a.querySelector('.ar')!.textContent!.trim(),
     ];
     expect([...(fixture.nativeElement as HTMLElement).querySelectorAll('nav a')].map(link)).toEqual([
-      ['/live', 'monitoring', 'Live daily sales', 'المبيعات اللحظية'],
       ['/spending', 'pie_chart', 'Spending analysis', 'تحليل الإنفاق'],
       ['/treasury', 'account_balance', 'Safe & treasury', 'تحليل الخزنة والتدفقات النقدية'],
       ['/theoretical', 'calculate', 'Theoretical cost', 'التكلفة النظرية'],

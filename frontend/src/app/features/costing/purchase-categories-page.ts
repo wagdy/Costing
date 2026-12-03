@@ -11,6 +11,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { ApprovalRequest, CategoryKind, CostingApi, PurchaseCategory, expenseLineLabels } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Approvals, pendingLabel } from './approvals';
 import { CategoryDeleteDialog, CategoryDeleteDialogData } from './category-delete-dialog';
@@ -183,6 +184,7 @@ export class PurchaseCategoriesPage {
   protected readonly error = signal<string | null>(null);
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
   }
 

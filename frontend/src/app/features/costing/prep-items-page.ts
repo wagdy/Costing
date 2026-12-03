@@ -13,6 +13,7 @@ import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, PrepImportResult, PrepItem, RecipeCategory } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Approvals, pendingLabel } from './approvals';
@@ -292,9 +293,21 @@ export class PrepItemsPage {
   protected readonly waiting = computed(() => this.approvals.waitingToBeMade('PrepItem'));
 
   constructor() {
+    bindViewState({
+      query: {
+        q: strParam(this.search),
+        category: strParam(this.category),
+        station: strParam(this.station),
+        sort: sortParam(this.sort, { key: 'name', direction: 1 }),
+      },
+      loading: () => this.loading(),
+    });
     effect(() => {
       const category = this.categoryParam();
-      untracked(() => this.category.set(category ?? ''));
+      if (category === undefined) {
+        return;
+      }
+      untracked(() => this.category.set(category));
     });
     void this.load();
     void this.approvals.refresh();

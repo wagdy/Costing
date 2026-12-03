@@ -18,6 +18,16 @@ import { CostingAccess } from '../../core/costing/costing-tabs';
 import { IntelligenceApi } from '../../core/costing/intelligence.api';
 import { MenuCategory, MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
+import {
+  bindViewState,
+  boolParam,
+  enumParam,
+  nullableNumParam,
+  nullableStrParam,
+  numParam,
+  sortParam,
+  strParam,
+} from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -728,7 +738,35 @@ export class RecipesPage {
   });
 
   constructor() {
-    // Another group, view, search, filter or sort: back to the first page.
+    bindViewState({
+      query: {
+        group: strParam(this.group),
+        q: strParam(this.search),
+        view: enumParam(this.view, 'active', ['active', 'linked', 'standalone', 'unrecipied', 'deleted']),
+        status: enumParam(this.status, '', ['', ...this.statuses]),
+        category: strParam(this.category),
+        adv: boolParam(this.advanced),
+        contains: nullableStrParam(this.containsId),
+        minFc: nullableNumParam(this.minFoodCost),
+        minC: nullableNumParam(this.minCost),
+        maxC: nullableNumParam(this.maxCost),
+        maxNm: nullableNumParam(this.maxNetMargin),
+        sort: sortParam(this.sort, { key: 'recipe', direction: 1 }),
+        page: numParam(this.pageNumber, 1, { min: 1 }),
+      },
+      loading: () => this.loading(),
+    });
+    if (this.advanced() || this.activeAdvanced() > 0) {
+      this.toggleAdvanced(true);
+    }
+    if (this.containsId() !== null) {
+      void this.setContains(this.containsId());
+    }
+    if (this.maxNetMargin() !== null) {
+      void this.setNetMargin(this.maxNetMargin());
+    }
+    // Another group, view, search, filter or sort: back to the first page (skip initial hydration).
+    let initialized = false;
     effect(() => {
       this.group();
       this.view();
@@ -737,12 +775,19 @@ export class RecipesPage {
       this.searchTerm();
       this.sort();
       this.activeAdvanced();
+      if (!initialized) {
+        initialized = true;
+        return;
+      }
       untracked(() => this.pageNumber.set(1));
     });
     effect(() => {
       const category = this.categoryParam();
+      if (category === undefined) {
+        return;
+      }
       untracked(() => {
-        this.category.set(category ?? '');
+        this.category.set(category);
         if (category) {
           this.toggleAdvanced(true);
         }

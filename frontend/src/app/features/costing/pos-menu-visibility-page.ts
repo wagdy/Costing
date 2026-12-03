@@ -8,6 +8,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { PosAdminApi, PosVisibilityCategory, PosVisibilityItem } from '../../core/costing/pos-admin';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, setMemory, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { SearchField } from '../shared/search-field';
@@ -126,6 +127,11 @@ export class PosMenuVisibilityPage {
   });
 
   constructor() {
+    bindViewState({
+      query: { q: strParam(this.search) },
+      memory: { open: setMemory(this.open) },
+      loading: () => this.loading(),
+    });
     void this.load();
   }
 

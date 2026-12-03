@@ -17,6 +17,7 @@ import { BusinessDay } from './financials';
 import { PoGenerationData, PoGenerationDialog, PoGenerationResult } from './po-generation-dialog';
 import { IntelligenceApi, OrderPlan, OrderPlanLine, OrderSheetGrouping, PlannedDish } from '../../core/costing/intelligence.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, boolParam, enumParam, numParam, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -396,6 +397,19 @@ export class OrderPlannerPage {
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
+    bindViewState({
+      query: {
+        lookback: numParam(this.lookback, 14, { min: 1 }),
+        coverage: numParam(this.coverage, 7, { min: 1 }),
+        growth: numParam(this.growth, 0, { integer: false }),
+        q: strParam(this.search),
+        cat: strParam(this.category),
+        show: strParam(this.show),
+        groupBy: enumParam(this.groupBy, 'Category', ['Category', 'Supplier', 'CheapestSupplier']),
+        dishes: boolParam(this.showDishes),
+      },
+      loading: () => this.loading() || (!this.plan() && !this.error()),
+    });
     // Planned again as the inputs change: at once for a choice, after a pause for what is typed.
     effect(() => {
       const request = {

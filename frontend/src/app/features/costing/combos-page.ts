@@ -10,6 +10,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { ComboOffer, ComboOffersReport, CostingApi, RecipeCostCard, statusLabels } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { SearchField } from '../shared/search-field';
@@ -144,6 +145,10 @@ export class CombosPage {
   );
 
   constructor() {
+    bindViewState({
+      query: { q: strParam(this.search) },
+      loading: () => this.loading(),
+    });
     void this.load();
   }
 

@@ -12,6 +12,8 @@ import { Router, RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, MaterialCost, PrepItem, ProductionOrder, RecipeCategory, SavePrepItem, UnitOfMeasure, isRequested, recipeCostOf } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { BackLinkDirective } from '../../core/navigation/back-link.directive';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { Approvals } from './approvals';
@@ -42,6 +44,7 @@ const displayUnits: Record<UnitOfMeasure, [string, number]> = { Gram: ['kg', 100
   selector: 'app-prep-item-page',
   imports: [
     ApprovalChanges,
+    BackLinkDirective,
     GridKeys,
     MaterialPicker,
     DatePipe,
@@ -59,7 +62,7 @@ const displayUnits: Record<UnitOfMeasure, [string, number]> = { Gram: ['kg', 100
   ],
   template: `
     <div class="toolbar no-print">
-      <a mat-button routerLink="/costing/recipes/prep"><mat-icon>arrow_back</mat-icon> All prep items</a>
+      <a mat-button appBackLink="/costing/recipes/prep"><mat-icon>arrow_back</mat-icon> All prep items</a>
       <span class="spacer"></span>
       @if (saved(); as p) {
         @if (!pending()) {
@@ -464,6 +467,7 @@ export class PrepItemPage {
   });
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     effect(() => {
       const id = this.id();
       untracked(() => void this.load(id));

@@ -1144,6 +1144,8 @@ import {
   paymentMethodLabels,
 } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { BackLinkDirective } from '../../core/navigation/back-link.directive';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -1181,7 +1183,7 @@ import { InvoiceWorkspace } from './invoice-workspace';
 @Component({
   selector: 'app-purchases-page',
   providers: [PurchaseCatalog],
-  imports: [LocationSelect, PickRow,
+  imports: [BackLinkDirective, LocationSelect, PickRow,
     DatePipe,
     FormsModule,
     InvoiceLinesTable,
@@ -1421,7 +1423,7 @@ import { InvoiceWorkspace } from './invoice-workspace';
       <div class="toolbar actions">
         <span class="spacer"></span>
         @if (correcting(); as original) {
-          <a mat-button [routerLink]="['/costing/purchases/invoices', original.id]">Cancel</a>
+          <a mat-button [appBackLink]="['/costing/purchases/invoices', original.id]">Cancel</a>
           <button mat-flat-button (click)="reviewCorrection()" [disabled]="saving()">
             <mat-icon>fact_check</mat-icon> Review changes <span class="inline-ar">مراجعة التعديل</span>
           </button>
@@ -1756,6 +1758,7 @@ export class PurchasesPage {
   protected readonly paymentChecks = new FormChecks(() => this.payProblems());
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
     void this.approvals.refresh();
     effect(() => {

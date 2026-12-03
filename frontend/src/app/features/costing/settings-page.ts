@@ -14,6 +14,7 @@ import { Permissions } from '../../core/auth/permissions';
 import { CostingApi, MaterialCost, PlateCostSettings, SaveSharedCost, SharedCost } from '../../core/costing/costing.api';
 import { OverheadAllocationMethod, allocationMethodLabels } from '../../core/costing/intelligence.api';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
@@ -353,6 +354,7 @@ export class SettingsPage {
   private savedPlate = JSON.stringify(this.plate);
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
     firstValueFrom(this.menuApi.menu()).then(
       (menu) => this.menuCategories.set(menu.categories.map((c) => c.name)),

@@ -1,4 +1,4 @@
-import { Component, model, signal } from '@angular/core';
+import { Component, computed, model } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -62,11 +62,20 @@ export function periodDays(period: Exclude<Period, 'custom'>, today = new Date()
 export class PeriodBar {
   readonly from = model.required<string>();
   readonly to = model.required<string>();
-  protected readonly period = signal<Period>('month');
+  protected readonly period = computed<Period>(() => {
+    const from = this.from();
+    const to = this.to();
+    for (const preset of ['month', 'last-month', 'quarter', 'year'] as const) {
+      const days = periodDays(preset);
+      if (days.from === from && days.to === to) {
+        return preset;
+      }
+    }
+    return 'custom';
+  });
 
   protected choose(period: Exclude<Period, 'custom'>): void {
     const days = periodDays(period);
-    this.period.set(period);
     this.from.set(days.from);
     this.to.set(days.to);
   }
@@ -76,7 +85,6 @@ export class PeriodBar {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? '')) {
       return;
     }
-    this.period.set('custom');
     (end === 'from' ? this.from : this.to).set(value);
   }
 }

@@ -10,6 +10,7 @@ import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { firstValueFrom } from 'rxjs';
 import { CategorySpending, CostingApi, SpendingReport, expenseLineLabels } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, enumParam, setMemory, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { InfoTip } from './info-tip';
@@ -461,6 +462,17 @@ export class SpendingPage {
   private readonly largest = computed(() => Math.max(0, ...(this.report()?.categories ?? []).map((c) => c.total)));
 
   constructor() {
+    bindViewState({
+      query: {
+        period: enumParam(this.period, 'month', ['month', 'last-month', 'quarter', 'year', 'custom']),
+        from: strParam(this.from, this.from()),
+        to: strParam(this.to, this.to()),
+      },
+      memory: {
+        open: setMemory(this.open),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const from = this.from();
       const to = this.to();

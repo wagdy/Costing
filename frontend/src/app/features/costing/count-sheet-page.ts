@@ -26,6 +26,8 @@ import {
   recipeCostOf,
 } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { BackLinkDirective } from '../../core/navigation/back-link.directive';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -80,6 +82,7 @@ const blindKey = 'costing.blindCount';
 @Component({
   selector: 'app-count-sheet-page',
   imports: [
+    BackLinkDirective,
     MatSelectModule,
     DatePipe,
     DecimalPipe,
@@ -98,7 +101,7 @@ const blindKey = 'costing.blindCount';
   ],
   template: `
     <div class="toolbar no-print">
-      <a mat-button routerLink="/costing/counts"><mat-icon>arrow_back</mat-icon> All counts</a>
+      <a mat-button appBackLink="/costing/counts"><mat-icon>arrow_back</mat-icon> All counts</a>
       <span class="spacer"></span>
       @if (posted()) {
         <button mat-button (click)="print()"><mat-icon>print</mat-icon> Print</button>
@@ -898,6 +901,13 @@ export class CountSheetPage {
   private allMaterials: MaterialCost[] = [];
 
   constructor() {
+    bindViewState({
+      query: {
+        q: strParam(this.search),
+        station: strParam(this.station),
+      },
+      loading: () => this.loading(),
+    });
     void this.stations.load();
     void this.places.load();
     effect(() => {

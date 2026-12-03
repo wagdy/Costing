@@ -23,6 +23,7 @@ import { Permissions } from '../../core/auth/permissions';
 import { CostingAccess } from '../../core/costing/costing-tabs';
 import { RouterLink } from '@angular/router';
 import { errorMessage } from '../../core/http/error-message';
+import { restoreScrollWhenReady } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { ApprovalChanges } from './approval-changes';
@@ -428,6 +429,7 @@ export class ApprovalsPage {
   private readonly noteInput = viewChild<ElementRef<HTMLInputElement>>('noteInput');
 
   constructor() {
+    restoreScrollWhenReady(() => this.loading());
     void this.load();
     // Rejecting opens the note, ready to type in.
     effect(() => this.noteInput()?.nativeElement.focus());

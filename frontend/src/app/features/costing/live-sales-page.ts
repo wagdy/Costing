@@ -7,6 +7,7 @@ import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { LiveItemCost, LiveSalesApi, LiveSalesDashboard } from '../../core/costing/live-sales';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, boolParam, enumParam, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { PieSlice, SpendingPie, pieColors } from './spending-pie';
@@ -456,6 +457,16 @@ export class LiveSalesPage {
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor() {
+    bindViewState({
+      query: {
+        range: enumParam(this.range, 'today', ['today', 'yesterday', 'week', 'day']),
+        day: strParam(this.day, this.todayIso()),
+        q: strParam(this.query),
+        sort: enumParam(this.sort, 'netRevenue', ['netRevenue', 'qtySold', 'itemName', 'foodCostPercent']),
+        yest: boolParam(this.showYesterday, true),
+      },
+      loading: () => this.loading() || (!this.d() && !this.error()),
+    });
     void this.load();
     // Every 15 seconds while a day with today in it is shown, not paused, and the page is in front.
     this.timer = setInterval(() => {

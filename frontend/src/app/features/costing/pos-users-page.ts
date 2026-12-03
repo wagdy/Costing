@@ -11,6 +11,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { PosAdminApi, PosUser, posUserRoles } from '../../core/costing/pos-admin';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { NotifyService } from '../../core/ui/notify.service';
 import { SearchField } from '../shared/search-field';
 import { smartMatch } from '../shared/smart-search';
@@ -101,6 +102,10 @@ export class PosUsersPage {
   private readonly activeManagers = computed(() => this.users().filter((u) => u.isActive && u.role === 'Manager').length);
 
   constructor() {
+    bindViewState({
+      query: { q: strParam(this.search) },
+      loading: () => this.loading(),
+    });
     void this.load();
   }
 

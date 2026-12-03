@@ -12,6 +12,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { BreakEvenColumn, BreakEvenWorksheet, CostingApi, breakEvenColumn } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -382,6 +383,13 @@ export class BreakEvenPage {
   });
 
   constructor() {
+    bindViewState({
+      query: {
+        from: strParam(this.from, this.thisMonth),
+        to: strParam(this.to, this.thisMonth),
+      },
+      loading: () => this.loading() || (!this.sheet() && !this.error()),
+    });
     effect(() => {
       const from = this.from();
       const to = this.to();

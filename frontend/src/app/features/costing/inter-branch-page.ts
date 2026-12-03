@@ -24,6 +24,7 @@ import {
   supplies,
 } from '../../core/costing/inter-branch.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, numParam, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { branchTypeLabels } from '../../core/settings/company-structure';
 import { MoneyPipe } from '../../core/ui/money.pipe';
@@ -458,6 +459,17 @@ export class InterBranchPage {
   );
 
   constructor() {
+    bindViewState({
+      query: {
+        tabIdx: numParam(this.tabIndex, 0, { min: 0 }),
+        from: strParam(this.fromDay, this.fromDay()),
+        to: strParam(this.toDay, this.toDay()),
+        q: strParam(this.search),
+        reqStatus: strParam(this.requisitionStatus),
+        shipStatus: strParam(this.shipmentStatus),
+      },
+      loading: () => this.loading(),
+    });
     // Opened on a tab, a day brought into the period: once, as the page opens.
     effect(() => {
       const [tab, day] = [this.tab(), this.day()];

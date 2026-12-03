@@ -12,6 +12,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 import { CostingApi, Supplier } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, boolParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { SupplierDialog, SupplierDialogData } from './supplier-dialog';
@@ -207,6 +208,13 @@ export class SuppliersPage {
   });
 
   constructor() {
+    bindViewState({
+      query: {
+        q: strParam(this.search),
+        archived: boolParam(this.showArchived),
+      },
+      loading: () => this.loading(),
+    });
     void this.load();
   }
 

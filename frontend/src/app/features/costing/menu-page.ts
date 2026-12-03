@@ -18,6 +18,7 @@ import { Permissions } from '../../core/auth/permissions';
 import { CostingApi, RecipeCostCard } from '../../core/costing/costing.api';
 import { Menu, MenuAddOn, MenuCategory, MenuImportResult, MenuItem, MenuItemInput, MenuItemsPage, MenuItemsQuery, MenuSalesApi } from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, boolParam, numParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -594,6 +595,16 @@ export class MenuPage {
   private lastQuery = '';
 
   constructor() {
+    bindViewState({
+      query: {
+        cat: strParam(this.category),
+        q: strParam(this.query),
+        deleted: boolParam(this.showDeleted),
+        sort: sortParam(this.sort, { key: 'menu', direction: 1 }),
+        page: numParam(this.pageNumber, 1, { min: 1 }),
+      },
+      loading: () => this.loading() || this.pageLoading(),
+    });
     void this.load();
     // The page shown, asked for whenever what is shown changes; another category, search or sort
     // starts at its first page.
@@ -601,13 +612,14 @@ export class MenuPage {
       const query = this.itemsQuery();
       const page = this.pageNumber();
       const key = JSON.stringify(query);
-      if (key !== this.lastQuery) {
+      if (this.lastQuery && key !== this.lastQuery) {
         this.lastQuery = key;
         if (page !== 1) {
           untracked(() => this.pageNumber.set(1));
           return;
         }
       }
+      this.lastQuery = key;
       if (this.view() === 'directory') {
         return;
       }

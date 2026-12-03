@@ -13,6 +13,7 @@ import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
 import { MenuSalesApi, SalesReceipt, SalesReport } from '../../core/costing/menu-sales.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, setMemory, strParam } from '../../core/navigation/view-state';
 import { Company } from '../../core/settings/company';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -193,6 +194,16 @@ export class SalesPage {
   protected readonly days = computed(() => new Set((this.report()?.receipts ?? []).filter((r) => !r.voidedAtUtc).map((r) => r.businessDate)).size);
 
   constructor() {
+    bindViewState({
+      query: {
+        from: strParam(this.from),
+        to: strParam(this.to),
+      },
+      memory: {
+        open: setMemory(this.open),
+      },
+      loading: () => this.loading(),
+    });
     void (async () => {
       const day = this.day();
       if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
@@ -206,6 +217,10 @@ export class SalesPage {
         if (receipt) {
           setTimeout(() => document.getElementById(`sale-${receipt}`)?.scrollIntoView({ block: 'center' }));
         }
+        return;
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(this.from()) && /^\d{4}-\d{2}-\d{2}$/.test(this.to())) {
+        await this.load();
         return;
       }
       const today = await this.businessDay.today();

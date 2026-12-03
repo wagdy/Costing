@@ -21,6 +21,7 @@ import {
   staffMealKindLabels,
 } from '../../core/costing/costing.api';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { ItemPicker, PickItem } from '../shared/item-picker';
@@ -351,6 +352,14 @@ export class StaffMealsPage {
   );
 
   constructor() {
+    const defaultPeriod = periodDays('month');
+    bindViewState({
+      query: {
+        from: strParam(this.from, defaultPeriod.from),
+        to: strParam(this.to, defaultPeriod.to),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const [from, to] = [this.from(), this.to()];
       untracked(() => void this.load(from, to));

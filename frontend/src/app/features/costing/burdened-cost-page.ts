@@ -23,6 +23,7 @@ import {
 } from '../../core/costing/intelligence.api';
 import { Company } from '../../core/settings/company';
 import { errorMessage } from '../../core/http/error-message';
+import { bindViewState, enumParam, sortParam, strParam } from '../../core/navigation/view-state';
 import { MoneyPipe } from '../../core/ui/money.pipe';
 import { NotifyService } from '../../core/ui/notify.service';
 import { saveBlob } from '../../core/ui/save-blob';
@@ -664,6 +665,26 @@ export class BurdenedCostPage {
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
+    const defaultPeriod = periodDays('month');
+    const methods: readonly OverheadAllocationMethod[] = ['ActivityBasedPrepTime', 'ByQuantitySold', 'ByRevenueShare'];
+    bindViewState({
+      query: {
+        from: strParam(this.from, defaultPeriod.from),
+        to: strParam(this.to, defaultPeriod.to),
+        method: {
+          signal: this.method,
+          defaultValue: null,
+          parse: (raw) => (methods.includes(raw as OverheadAllocationMethod) ? (raw as OverheadAllocationMethod) : undefined),
+          serialize: (v) => v,
+        },
+        source: enumParam(this.source, 'Actual', ['Actual', 'Simulated']),
+        q: strParam(this.search),
+        status: strParam(this.status),
+        menu: strParam(this.menu),
+        sort: sortParam(this.sort, { key: 'margin', direction: 1 }),
+      },
+      loading: () => this.loading() || (!this.report() && !this.error()),
+    });
     effect(() => {
       const query: BurdenedCostQuery = {
         from: this.from(),
