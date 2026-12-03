@@ -70,11 +70,11 @@ export const quadrantMeta: Record<
   `,
   styles: `
     .chart-card {
-      padding: 14px 16px;
+      padding: 16px 18px;
       border-radius: 16px;
       border: 1px solid var(--app-line, #e2e8f0);
       background: var(--mat-sys-surface-container-lowest, #fff);
-      box-shadow: var(--app-card-shadow);
+      box-shadow: 0 2px 8px -4px rgb(15 23 42 / 8%), 0 1px 2px rgb(15 23 42 / 4%);
     }
     .chart-head {
       display: flex;
@@ -82,11 +82,12 @@ export const quadrantMeta: Record<
       align-items: flex-start;
       justify-content: space-between;
       gap: 8px 12px;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
       h3 {
         margin: 0;
         font: var(--mat-sys-title-small);
-        font-weight: 650;
+        font-weight: 700;
+        color: var(--app-slate-900, #0f172a);
       }
       small {
         font-size: 12px;
@@ -343,11 +344,11 @@ export class SalesCategoryBarChart {
   `,
   styles: `
     .chart-card {
-      padding: 14px 16px;
+      padding: 16px 18px;
       border-radius: 16px;
       border: 1px solid var(--app-line, #e2e8f0);
       background: var(--mat-sys-surface-container-lowest, #fff);
-      box-shadow: var(--app-card-shadow);
+      box-shadow: 0 2px 8px -4px rgb(15 23 42 / 8%), 0 1px 2px rgb(15 23 42 / 4%);
       margin-bottom: 14px;
     }
     .chart-head {
@@ -356,7 +357,7 @@ export class SalesCategoryBarChart {
       align-items: flex-start;
       justify-content: space-between;
       gap: 10px 14px;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
       h3 {
         display: flex;
         flex-wrap: wrap;
@@ -364,7 +365,8 @@ export class SalesCategoryBarChart {
         gap: 6px;
         margin: 0 0 2px;
         font: var(--mat-sys-title-small);
-        font-weight: 650;
+        font-weight: 700;
+        color: var(--app-slate-900, #0f172a);
       }
       small {
         font-size: 12px;
@@ -674,11 +676,11 @@ export class SalesMatrixChart {
   `,
   styles: `
     .chart-card {
-      padding: 14px 16px;
+      padding: 16px 18px;
       border-radius: 16px;
       border: 1px solid var(--app-line, #e2e8f0);
       background: var(--mat-sys-surface-container-lowest, #fff);
-      box-shadow: var(--app-card-shadow);
+      box-shadow: 0 2px 8px -4px rgb(15 23 42 / 8%), 0 1px 2px rgb(15 23 42 / 4%);
       margin-bottom: 14px;
     }
     .chart-head {
@@ -687,11 +689,12 @@ export class SalesMatrixChart {
       align-items: flex-start;
       justify-content: space-between;
       gap: 8px 14px;
-      margin-bottom: 8px;
+      margin-bottom: 10px;
       h3 {
         margin: 0;
         font: var(--mat-sys-title-small);
-        font-weight: 650;
+        font-weight: 700;
+        color: var(--app-slate-900, #0f172a);
       }
       small {
         font-size: 12px;

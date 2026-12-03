@@ -17,6 +17,7 @@ import { NotifyService } from '../../core/ui/notify.service';
 import { Approvals } from './approvals';
 import { DailySalesDialog, DailySalesImportDialog } from './daily-sales-dialogs';
 import { BusinessDay } from './financials';
+import { shiftDateRange } from './sales-date-picker';
 import { SalesPage } from './sales-page';
 
 const text = (el: Element) => el.textContent!.replace(/\s+/g, ' ').trim();
@@ -375,9 +376,88 @@ describe('the sales intelligence hub', () => {
     TestBed.resetTestingModule();
 
     const { el } = await render({ canChange: false });
-    const actionTexts = [...el.querySelectorAll('.toolbar .actions button')].map(text);
+    const actionTexts = [...el.querySelectorAll('.hub-header .header-actions button')].map(text);
     expect(actionTexts.some((t) => t.includes('Import sales'))).toBe(false);
     expect(actionTexts.some((t) => t.includes('Daily sales summary'))).toBe(false);
     expect(actionTexts.some((t) => t.includes('Export CSV'))).toBe(true);
+  });
+
+  it('renders the two-row executive header, smart date range picker with steppers/presets, and sticky high-contrast tabs with counts', async () => {
+    const { fixture, el } = await render();
+
+    // Row 1: Title + bilingual comparison subtitle.
+    expect(text(el.querySelector('.hub-header h1')!)).toContain('Sales');
+    expect(text(el.querySelector('.hub-header h1')!)).toContain('المبيعات');
+    expect(text(el.querySelector('.compare-sub')!)).toContain('30 Sep – 6 Oct');
+    expect(text(el.querySelector('.compare-sub')!)).toContain('٣٠ سبتمبر – ٦ أكتوبر');
+
+    // Row 2: Smart Date Picker trigger + duration pill + disabled Next button at today.
+    const trigger = el.querySelector('app-sales-date-picker .range-trigger') as HTMLButtonElement;
+    expect(text(trigger)).toContain('7 Oct – 13 Oct 2026');
+    expect(text(trigger)).toContain('7 days');
+    expect(text(trigger)).toContain('٧ أيام');
+
+    const prevBtn = el.querySelector('app-sales-date-picker [aria-label="Previous period"]') as HTMLButtonElement;
+    const nextBtn = el.querySelector('app-sales-date-picker [aria-label="Next period"]') as HTMLButtonElement;
+    expect(nextBtn.disabled).toBe(true);
+    expect(prevBtn.disabled).toBe(false);
+
+    // Clicking Previous shifts the 7-day window back cleanly and re-enables Next.
+    prevBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.salesOverview).toHaveBeenLastCalledWith('2026-09-30', '2026-10-06', { branchId: null });
+    expect(nextBtn.disabled).toBe(false);
+
+    // Popover shows all 9 presets and picks Last Month cleanly.
+    trigger.click();
+    fixture.detectChanges();
+    const presetTiles = [...el.querySelectorAll('app-sales-date-picker .preset-tile')] as HTMLButtonElement[];
+    expect(presetTiles).toHaveLength(9);
+    const lastMonthBtn = presetTiles.find((b) => text(b).includes('Last Month'))!;
+    lastMonthBtn.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(api.salesOverview).toHaveBeenLastCalledWith('2026-09-01', '2026-09-30', { branchId: null });
+
+    // Full-month stepping helper shifts calendar month cleanly.
+    expect(shiftDateRange('2026-09-01', '2026-09-30', -1, '2026-10-13')).toEqual({ from: '2026-08-01', to: '2026-08-31' });
+
+    // Sticky 4-column tabs bar with active state and live count badges.
+    const tabs = [...el.querySelectorAll('.sticky-tabs-shell .tabs-bar .nav-tab')];
+    expect(tabs).toHaveLength(4);
+    expect(tabs[0].classList.contains('active')).toBe(true);
+    expect(text(tabs[0].querySelector('.tab-count')!)).toBe('2');
+    expect(text(tabs[3].querySelector('.tab-count')!)).toBe('2');
+  });
+
+  it('suppresses alarming red -100% deltas and shows calm neutral indicators on an empty period', async () => {
+    api.sales.mockReturnValue(of({
+      ...report,
+      receipts: [],
+      totals: { ...report.totals, receipts: 0, items: 0, subtotal: 0, total: 0 },
+    }));
+    api.salesOverview.mockReturnValue(of({
+      ...overview,
+      totalSales: 0,
+      totalItemsSold: 0,
+      activeDays: 0,
+      dailyAverage: 0,
+      theoreticalFoodCost: 0,
+      foodCostPercent: null,
+      totalContributionMargin: 0,
+      contributionMarginPercent: null,
+      revenueDeltaPercent: -100,
+      itemsDeltaPercent: -100,
+      dailyAverageDeltaPercent: -100,
+      foodCostPercentDelta: null,
+      marginDeltaPercent: -100,
+      uncostedItemsCount: 0,
+    }));
+
+    const { el } = await render();
+    expect(el.querySelectorAll('.kpi-card .delta.down')).toHaveLength(0);
+    expect(text(el.querySelector('.kpi-card .empty-pill')!)).toContain('No entries yet');
+    expect(el.querySelectorAll('.kpi-card .neutral-dash')).toHaveLength(4);
   });
 });

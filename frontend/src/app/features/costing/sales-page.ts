@@ -5,7 +5,6 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
-import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -40,10 +39,16 @@ import { DailySalesDialog, DailySalesDialogData, DailySalesImportDialog } from '
 import { BusinessDay } from './financials';
 import { InfoTip } from './info-tip';
 import { SalesBranchTrendChart, SalesCategoryBarChart, SalesMatrixChart, quadrantMeta } from './sales-charts';
+import {
+  SalesDatePicker,
+  computeComparisonRange,
+  formatArabicRange,
+  formatHumanRange,
+} from './sales-date-picker';
 import { SalesDayDrawer } from './sales-day-drawer';
+import { SalesSectionTabs, SalesTab } from './sales-section-tabs';
 import { PieSlice, SpendingPie } from './spending-pie';
 
-type SalesTab = 'daily' | 'categories' | 'items' | 'branches';
 type DatePreset = 'today' | '7d' | '30d' | 'month';
 type ItemSortKey = 'revenue' | 'qty' | 'margin' | 'unitMargin' | 'foodCost' | 'trend' | 'name';
 
@@ -88,53 +93,38 @@ function csvCell(value: unknown): string {
     MatButtonModule,
     MatFormFieldModule,
     MatIconModule,
-    MatInputModule,
     MatProgressBarModule,
     MatSelectModule,
     MatTooltipModule,
     MoneyPipe,
     SalesBranchTrendChart,
     SalesCategoryBarChart,
+    SalesDatePicker,
     SalesDayDrawer,
     SalesMatrixChart,
+    SalesSectionTabs,
     SearchField,
     SortControl,
     SpendingPie,
   ],
   template: `
-    <!-- Unified Top Toolbar -->
-    <div class="toolbar hub-toolbar no-print">
-      <div class="date-controls">
-        <mat-form-field subscriptSizing="dynamic" class="day">
-          <mat-label>From · من</mat-label>
-          <input matInput type="date" [ngModel]="from()" (ngModelChange)="pick($event, to())" aria-label="From" />
-        </mat-form-field>
-        <mat-form-field subscriptSizing="dynamic" class="day">
-          <mat-label>To · إلى</mat-label>
-          <input matInput type="date" [ngModel]="to()" (ngModelChange)="pick(from(), $event)" aria-label="To" />
-        </mat-form-field>
-        <div class="presets" role="group" aria-label="Quick date presets">
-          <button type="button" class="preset" [class.on]="activePreset() === 'today'" (click)="applyPreset('today')">Today · اليوم</button>
-          <button type="button" class="preset" [class.on]="activePreset() === '7d'" (click)="applyPreset('7d')">7D · ٧ أيام</button>
-          <button type="button" class="preset" [class.on]="activePreset() === '30d'" (click)="applyPreset('30d')">30D · ٣٠ يوم</button>
-          <button type="button" class="preset" [class.on]="activePreset() === 'month'" (click)="applyPreset('month')">This Month · الشهر</button>
-        </div>
-        @if (overview()?.branchScope?.canChooseBranch) {
-          <mat-form-field subscriptSizing="dynamic" class="branch-select">
-            <mat-label>Branch · الفرع</mat-label>
-            <mat-select [ngModel]="branchId()" (ngModelChange)="selectBranch($event)" aria-label="Branch">
-              <mat-option value="">All branches · كل الفروع</mat-option>
-              @for (b of overview()!.branchScope.branches; track b.id) {
-                <mat-option [value]="b.id">{{ b.name }}@if (b.nameAr) { · {{ b.nameAr }} }</mat-option>
-              }
-            </mat-select>
-          </mat-form-field>
+    <!-- Row 1: Executive Page Header & Primary Actions -->
+    <header class="hub-header no-print">
+      <div class="title-block">
+        <h1>
+          Sales <span class="title-ar" lang="ar">المبيعات</span>
+        </h1>
+        @if (comparisonLabel(); as cmp) {
+          <p class="compare-sub">
+            <mat-icon aria-hidden="true">compare_arrows</mat-icon>
+            <span>Comparing vs. <strong>{{ cmp.en }}</strong></span>
+            <span class="sep">·</span>
+            <span class="ar" lang="ar">مقارنة بـ <strong>{{ cmp.ar }}</strong></span>
+          </p>
         }
       </div>
 
-      <span class="spacer"></span>
-
-      <div class="actions">
+      <div class="header-actions">
         <button mat-stroked-button type="button" (click)="exportCsv()" [disabled]="!canExport()" class="export-btn">
           <mat-icon>download</mat-icon> Export CSV <span class="inline-ar">تصدير</span>
         </button>
@@ -143,15 +133,57 @@ function csvCell(value: unknown): string {
             <mat-icon>upload_file</mat-icon> Import sales <span class="inline-ar">استيراد المبيعات</span>
           </button>
           <app-info-tip tip="bulkSalesImport" />
-          <button mat-flat-button type="button" (click)="enterDay()">
+          <button mat-flat-button type="button" class="primary-cta" (click)="enterDay()">
             <mat-icon>add</mat-icon> Daily sales summary <span class="inline-ar">ملخص المبيعات اليومية</span>
           </button>
         }
       </div>
-    </div>
+    </header>
+
+    <!-- Row 2: Elevated Smart Date & Branch Control Bar -->
+    <section class="control-bar no-print" aria-label="Sales date and branch filters">
+      <div class="control-left">
+        <app-sales-date-picker
+          [from]="from()"
+          [to]="to()"
+          [today]="today()"
+          (rangeChange)="pick($event.from, $event.to)"
+        />
+        <span class="bar-divider" aria-hidden="true"></span>
+        <div class="quick-chips" role="group" aria-label="Quick date presets">
+          <button type="button" class="qchip" [class.on]="activePreset() === 'today'" (click)="applyPreset('today')">
+            Today <span lang="ar">اليوم</span>
+          </button>
+          <button type="button" class="qchip" [class.on]="activePreset() === '7d'" (click)="applyPreset('7d')">
+            7D <span lang="ar">٧ أيام</span>
+          </button>
+          <button type="button" class="qchip" [class.on]="activePreset() === '30d'" (click)="applyPreset('30d')">
+            30D <span lang="ar">٣٠ يوم</span>
+          </button>
+          <button type="button" class="qchip" [class.on]="activePreset() === 'month'" (click)="applyPreset('month')">
+            This Month <span lang="ar">الشهر</span>
+          </button>
+        </div>
+      </div>
+
+      @if (overview()?.branchScope?.canChooseBranch) {
+        <div class="control-right">
+          <mat-form-field subscriptSizing="dynamic" class="branch-select" appearance="outline">
+            <mat-label>Branch · الفرع</mat-label>
+            <mat-icon matPrefix class="branch-prefix">storefront</mat-icon>
+            <mat-select [ngModel]="branchId()" (ngModelChange)="selectBranch($event)" aria-label="Branch">
+              <mat-option value="">All branches · كل الفروع</mat-option>
+              @for (b of overview()!.branchScope.branches; track b.id) {
+                <mat-option [value]="b.id">{{ b.name }}@if (b.nameAr) { · {{ b.nameAr }} }</mat-option>
+              }
+            </mat-select>
+          </mat-form-field>
+        </div>
+      }
+    </section>
 
     @if (loading()) {
-      <mat-progress-bar mode="indeterminate" />
+      <mat-progress-bar mode="indeterminate" class="main-progress" />
     }
     @if (error(); as message) {
       <p class="error">{{ message }}</p>
@@ -161,7 +193,9 @@ function csvCell(value: unknown): string {
         <article class="kpi-card primary">
           <div class="kpi-head">
             <span class="kpi-label">Total Sales <span class="inline-ar">إجمالي المبيعات</span></span>
-            @if (overview()?.revenueDeltaPercent !== null && overview()?.revenueDeltaPercent !== undefined) {
+            @if (isEmptyPeriod()) {
+              <span class="empty-pill">No entries yet · لا توجد قيود بعد</span>
+            } @else if (overview()?.revenueDeltaPercent !== null && overview()?.revenueDeltaPercent !== undefined) {
               @let d = overview()!.revenueDeltaPercent!;
               <span class="delta" [class.up]="d > 0" [class.down]="d < 0">{{ formatDelta(d) }}</span>
             }
@@ -178,7 +212,9 @@ function csvCell(value: unknown): string {
         <article class="kpi-card">
           <div class="kpi-head">
             <span class="kpi-label">Items Sold <span class="inline-ar">الأصناف المباعة</span></span>
-            @if (overview()?.itemsDeltaPercent !== null && overview()?.itemsDeltaPercent !== undefined) {
+            @if (isEmptyPeriod()) {
+              <span class="neutral-dash" aria-label="No comparison yet">—</span>
+            } @else if (overview()?.itemsDeltaPercent !== null && overview()?.itemsDeltaPercent !== undefined) {
               @let d = overview()!.itemsDeltaPercent!;
               <span class="delta" [class.up]="d > 0" [class.down]="d < 0">{{ formatDelta(d) }}</span>
             }
@@ -192,7 +228,9 @@ function csvCell(value: unknown): string {
         <article class="kpi-card">
           <div class="kpi-head">
             <span class="kpi-label">Daily Average <span class="inline-ar">المتوسط اليومي</span></span>
-            @if (overview()?.dailyAverageDeltaPercent !== null && overview()?.dailyAverageDeltaPercent !== undefined) {
+            @if (isEmptyPeriod()) {
+              <span class="neutral-dash" aria-label="No comparison yet">—</span>
+            } @else if (overview()?.dailyAverageDeltaPercent !== null && overview()?.dailyAverageDeltaPercent !== undefined) {
               @let d = overview()!.dailyAverageDeltaPercent!;
               <span class="delta" [class.up]="d > 0" [class.down]="d < 0">{{ formatDelta(d) }}</span>
             }
@@ -206,7 +244,9 @@ function csvCell(value: unknown): string {
         <article class="kpi-card" [class.fc-healthy]="foodCostHealth() === 'healthy'" [class.fc-high]="foodCostHealth() === 'high'">
           <div class="kpi-head">
             <span class="kpi-label">Food Cost % <span class="inline-ar">نسبة التكلفة</span></span>
-            @if (overview()?.foodCostPercentDelta !== null && overview()?.foodCostPercentDelta !== undefined) {
+            @if (isEmptyPeriod()) {
+              <span class="neutral-dash" aria-label="No comparison yet">—</span>
+            } @else if (overview()?.foodCostPercentDelta !== null && overview()?.foodCostPercentDelta !== undefined) {
               @let d = overview()!.foodCostPercentDelta!;
               <span class="delta" [class.up]="d < 0" [class.down]="d > 0">{{ d > 0 ? '+' : '' }}{{ d | number: '1.1-1' }} pts</span>
             }
@@ -225,7 +265,9 @@ function csvCell(value: unknown): string {
         <article class="kpi-card">
           <div class="kpi-head">
             <span class="kpi-label">Contribution Margin <span class="inline-ar">هامش المساهمة</span></span>
-            @if (overview()?.marginDeltaPercent !== null && overview()?.marginDeltaPercent !== undefined) {
+            @if (isEmptyPeriod()) {
+              <span class="neutral-dash" aria-label="No comparison yet">—</span>
+            } @else if (overview()?.marginDeltaPercent !== null && overview()?.marginDeltaPercent !== undefined) {
               @let d = overview()!.marginDeltaPercent!;
               <span class="delta" [class.up]="d > 0" [class.down]="d < 0">{{ formatDelta(d) }}</span>
             }
@@ -243,37 +285,30 @@ function csvCell(value: unknown): string {
         </article>
       </section>
 
-      <!-- 4 Clean Sub-Tabs -->
-      <nav class="sub-tabs no-print" role="tablist" aria-label="Sales analytics views">
-        <div class="tray">
-          <button type="button" role="tab" class="pill" [class.active]="activeTab() === 'daily'" [attr.aria-selected]="activeTab() === 'daily'" (click)="selectTab('daily')">
-            <mat-icon>calendar_today</mat-icon>
-            <span class="en">Daily Log</span>
-            <span class="ar" lang="ar">سجل الأيام</span>
-          </button>
-          <button type="button" role="tab" class="pill" [class.active]="activeTab() === 'categories'" [attr.aria-selected]="activeTab() === 'categories'" (click)="selectTab('categories')">
-            <mat-icon>donut_large</mat-icon>
-            <span class="en">Categories Analysis</span>
-            <span class="ar" lang="ar">تحليل الفئات</span>
-          </button>
-          <button type="button" role="tab" class="pill" [class.active]="activeTab() === 'items'" [attr.aria-selected]="activeTab() === 'items'" (click)="selectTab('items')">
-            <mat-icon>restaurant_menu</mat-icon>
-            <span class="en">Items Analysis</span>
-            <span class="ar" lang="ar">تحليل الأصناف</span>
-          </button>
-          <button type="button" role="tab" class="pill" [class.active]="activeTab() === 'branches'" [attr.aria-selected]="activeTab() === 'branches'" (click)="selectTab('branches')">
-            <mat-icon>storefront</mat-icon>
-            <span class="en">Branches Analysis</span>
-            <span class="ar" lang="ar">تحليل الفروع</span>
-          </button>
-        </div>
-        @if ((overview()?.uncostedItemsCount ?? 0) > 0) {
+      <!-- Uncosted Warning Strip (docked cleanly above tabs without shifting the 4-column grid) -->
+      @if ((overview()?.uncostedItemsCount ?? 0) > 0) {
+        <div class="alerts-dock no-print">
           <button type="button" class="uncosted-alert" (click)="openMissingRecipes()">
             <mat-icon>warning_amber</mat-icon>
-            {{ overview()!.uncostedItemsCount }} uncosted {{ overview()!.uncostedItemsCount === 1 ? 'item' : 'items' }} · أصناف بدون تكلفة
+            <span>
+              {{ overview()!.uncostedItemsCount }} uncosted {{ overview()!.uncostedItemsCount === 1 ? 'item' : 'items' }}
+              <span class="sep">·</span>
+              <span lang="ar">أصناف بدون تكلفة</span>
+            </span>
+            <span class="alert-cta">Review · مراجعة →</span>
           </button>
-        }
-      </nav>
+        </div>
+      }
+
+      <!-- Bold, High-Contrast, Sticky Section Navigation Tabs -->
+      <app-sales-section-tabs
+        [activeTab]="activeTab()"
+        [dailyCount]="dailyTabCount()"
+        [categoriesCount]="categoriesTabCount()"
+        [itemsCount]="itemsTabCount()"
+        [branchesCount]="branchesTabCount()"
+        (selectTab)="selectTab($event)"
+      />
 
       @if (tabLoading()) {
         <mat-progress-bar mode="indeterminate" class="tab-progress" />
@@ -782,228 +817,205 @@ function csvCell(value: unknown): string {
   `,
   styleUrl: './costing.scss',
   styles: `
-    .hub-toolbar {
+    /* Row 1: Executive Header */
+    .hub-header {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 10px 12px;
-      margin-bottom: 14px;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px 16px;
+      margin-bottom: 12px;
     }
-    .date-controls,
-    .actions {
+    .title-block {
+      display: grid;
+      gap: 3px;
+      h1 {
+        margin: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 10px;
+        font: var(--mat-sys-headline-medium);
+        font-weight: 750;
+        letter-spacing: -0.02em;
+        color: #0f172a;
+      }
+      .title-ar {
+        font-size: 0.72em;
+        font-weight: 600;
+        color: #64748b;
+        direction: rtl;
+        unicode-bidi: isolate;
+      }
+    }
+    .compare-sub {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      margin: 0;
+      font-size: 12.5px;
+      color: #475569;
+      mat-icon { width: 15px; height: 15px; font-size: 15px; color: #6366f1; }
+      strong { color: #1e293b; font-weight: 650; }
+      .sep { opacity: 0.45; }
+      .ar { direction: rtl; unicode-bidi: isolate; }
+    }
+    .header-actions {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 8px;
     }
-    .day {
-      width: 152px;
+    .primary-cta {
+      background: linear-gradient(135deg, #4f46e5, #4338ca);
+      color: #fff;
+      box-shadow: 0 4px 12px rgb(79 70 229 / 22%);
     }
-    .branch-select {
-      width: 210px;
+
+    /* Row 2: Elevated Smart Filter & Date Control Bar */
+    .control-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      border-radius: 16px;
+      border: 1px solid #e2e8f0;
+      background: #fff;
+      box-shadow: 0 2px 8px -2px rgb(15 23 42 / 7%), 0 1px 2px rgb(15 23 42 / 4%);
     }
-    .presets {
+    .control-left,
+    .control-right {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .bar-divider { width: 1px; height: 26px; background: #e2e8f0; }
+    .quick-chips {
       display: inline-flex;
       flex-wrap: wrap;
+      align-items: center;
       gap: 4px;
       padding: 3px;
-      border-radius: 12px;
-      background: var(--app-slate-100, #f1f5f9);
-      border: 1px solid var(--app-line, #e2e8f0);
+      border-radius: 11px;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
     }
-    .preset {
+    .qchip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
       border: 0;
       background: transparent;
-      color: var(--app-slate-600, #475569);
+      color: #334155;
       font: var(--mat-sys-label-medium);
-      font-weight: 600;
-      padding: 5px 10px;
-      border-radius: 9px;
+      font-weight: 650;
+      padding: 6px 10px;
+      border-radius: 8px;
       cursor: pointer;
       white-space: nowrap;
-      transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-      &:hover {
-        color: var(--app-slate-900, #0f172a);
-      }
+      transition: background-color 140ms, color 140ms, box-shadow 140ms;
+      span { font-size: 11px; font-weight: 500; opacity: 0.72; }
+      &:hover { color: #0f172a; background: rgb(255 255 255 / 65%); }
       &.on {
         background: #fff;
-        color: var(--app-indigo-700, #4338ca);
-        box-shadow: 0 1px 2px rgb(15 23 42 / 10%);
+        color: #4338ca;
+        box-shadow: 0 1px 3px rgb(15 23 42 / 12%);
+        span { opacity: 0.9; }
       }
     }
+    .branch-select {
+      width: 220px;
+      .branch-prefix { width: 18px; height: 18px; font-size: 18px; color: #4f46e5; margin-inline-end: 4px; }
+    }
+    .main-progress { margin-bottom: 10px; border-radius: 999px; }
 
     /* 5 Executive KPI Cards */
     .kpi-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
       gap: 10px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
     }
     .kpi-card {
       display: grid;
       gap: 4px;
-      padding: 14px 16px;
+      padding: 15px 16px;
       border-radius: 16px;
-      border: 1px solid var(--app-line, #e2e8f0);
-      background: var(--mat-sys-surface-container-lowest, #fff);
-      box-shadow: var(--app-card-shadow);
-
-      &.primary {
-        background: linear-gradient(135deg, var(--app-indigo-50, #eef2ff), #fff 78%);
-        border-color: var(--app-indigo-200, #c7d2fe);
-      }
-      &.fc-healthy {
-        border-color: color-mix(in srgb, #16a34a 35%, var(--app-line, #e2e8f0));
-      }
-      &.fc-high {
-        border-color: color-mix(in srgb, var(--mat-sys-error) 45%, var(--app-line, #e2e8f0));
-        strong {
-          color: var(--mat-sys-error);
-        }
-      }
+      border: 1px solid #e2e8f0;
+      background: #fff;
+      box-shadow: 0 2px 8px -4px rgb(15 23 42 / 8%), 0 1px 2px rgb(15 23 42 / 4%);
+      transition: border-color 140ms;
+      &:hover { border-color: #cbd5e1; }
+      &.primary { background: linear-gradient(135deg, #eef2ff, #fff 74%); border-color: #c7d2fe; }
+      &.fc-healthy { border-color: #86efac; }
+      &.fc-high { border-color: #fca5a5; strong { color: var(--mat-sys-error); } }
       strong {
         font: var(--mat-sys-headline-small);
-        font-weight: 700;
+        font-weight: 750;
         font-variant-numeric: tabular-nums;
-        letter-spacing: -0.01em;
+        letter-spacing: -0.015em;
+        color: #0f172a;
       }
     }
-    .kpi-head {
-      display: flex;
+    .kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; }
+    .kpi-label { font: var(--mat-sys-label-medium); font-weight: 650; color: #475569; }
+    .kpi-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; font-size: 12px; }
+    .empty-pill {
+      display: inline-flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .kpi-label {
-      font: var(--mat-sys-label-medium);
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      color: #475569;
+      font-size: 11px;
       font-weight: 600;
-      color: var(--mat-sys-on-surface-variant);
+      white-space: nowrap;
     }
-    .kpi-foot {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 4px 8px;
-      font-size: 12px;
-    }
+    .neutral-dash { color: #94a3b8; font-size: 13px; font-weight: 700; padding-inline: 4px; }
     .delta {
       display: inline-flex;
       align-items: center;
-      padding: 1px 7px;
+      padding: 2px 8px;
       border-radius: 999px;
       font-size: 11px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
-      background: var(--app-slate-100, #f1f5f9);
-      color: var(--app-slate-600, #475569);
-      &.up {
-        background: #e6f4ea;
-        color: #1e6b34;
-      }
-      &.down {
-        background: #fde7e7;
-        color: #b3261e;
-      }
+      background: #f1f5f9;
+      color: #475569;
+      &.up { background: #e6f4ea; color: #1e6b34; }
+      &.down { background: #fde7e7; color: #b3261e; }
     }
-    .void-pill,
-    .health {
-      padding: 1px 7px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .void-pill {
-      background: #fde7e7;
-      color: #b3261e;
-    }
-    .health.ok {
-      background: #e6f4ea;
-      color: #1e6b34;
-    }
-    .health.bad {
-      background: #fde7e7;
-      color: #b3261e;
-    }
+    .void-pill, .health { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 650; white-space: nowrap; }
+    .void-pill, .health.bad { background: #fde7e7; color: #b3261e; }
+    .health.ok { background: #e6f4ea; color: #1e6b34; }
 
-    /* 4 Clean Sub-Tabs */
-    .sub-tabs {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px 12px;
-      margin-bottom: 14px;
-    }
-    .tray {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
-      padding: 4px;
-      border-radius: 14px;
-      background: var(--app-slate-100, #f1f5f9);
-      box-shadow: inset 0 0 0 1px rgb(15 23 42 / 4%);
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      min-height: 36px;
-      padding: 0 14px;
-      border: 0;
-      border-radius: 10px;
-      background: transparent;
-      color: var(--app-slate-600, #475569);
-      font: var(--mat-sys-label-large);
-      cursor: pointer;
-      white-space: nowrap;
-      transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-
-      mat-icon {
-        width: 18px;
-        height: 18px;
-        font-size: 18px;
-        color: var(--app-slate-500, #64748b);
-      }
-      .ar {
-        display: inline;
-        unicode-bidi: isolate;
-        font: var(--mat-sys-body-small);
-        opacity: 0.8;
-      }
-      &:hover {
-        color: var(--app-slate-900, #0f172a);
-        background: rgb(255 255 255 / 60%);
-      }
-      &.active {
-        background: #fff;
-        color: var(--app-slate-900, #0f172a);
-        font-weight: 650;
-        box-shadow: 0 1px 2px rgb(15 23 42 / 10%), 0 1px 3px rgb(15 23 42 / 6%);
-        mat-icon {
-          color: var(--app-indigo-600, #4f46e5);
-        }
-      }
-    }
+    /* Uncosted warning docked cleanly above tabs */
+    .alerts-dock { display: flex; justify-content: flex-end; margin-bottom: 10px; }
     .uncosted-alert {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 6px 12px;
+      gap: 8px;
+      padding: 7px 14px;
       border-radius: 999px;
       border: 1px solid #f59e0b;
       background: #fffbeb;
       color: #92400e;
-      font-size: 12px;
-      font-weight: 600;
+      font-size: 12.5px;
+      font-weight: 650;
       cursor: pointer;
-      mat-icon {
-        width: 16px;
-        height: 16px;
-        font-size: 16px;
-      }
+      &:hover { background: #fef3c7; }
+      mat-icon { width: 17px; height: 17px; font-size: 17px; color: #d97706; }
+      .sep { opacity: 0.45; margin-inline: 3px; }
+      .alert-cta { padding: 1px 8px; border-radius: 999px; background: rgb(245 158 11 / 18%); color: #78350f; font-size: 11.5px; font-weight: 700; }
     }
+
     .tab-progress {
       margin-bottom: 10px;
     }
@@ -1315,22 +1327,19 @@ function csvCell(value: unknown): string {
       white-space: nowrap;
     }
 
+    @media (max-width: 1119.98px) {
+      .bar-divider,
+      .quick-chips {
+        display: none;
+      }
+    }
     @media (max-width: 959.98px) {
       .charts-two {
         grid-template-columns: 1fr;
       }
     }
     @media (max-width: 599.98px) {
-      .tray {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        width: 100%;
-        scrollbar-width: none;
-        &::-webkit-scrollbar {
-          display: none;
-        }
-      }
-      .day,
+      .control-right,
       .branch-select {
         width: 100%;
       }
@@ -1403,6 +1412,39 @@ export class SalesPage {
     const ov = this.overview();
     if (!ov || ov.foodCostPercent === null) return 'none';
     return ov.foodCostPercent <= ov.foodCostTargetPercent ? 'healthy' : 'high';
+  });
+
+  // Suppress alarming red -100% deltas when the chosen period has no sales entered yet (e.g., Today).
+  protected readonly isEmptyPeriod = computed(
+    () => !this.loading() && this.kpiTotalSales() <= 0 && this.kpiItemsSold() <= 0,
+  );
+
+  // Live bilingual comparison window subtitle (e.g., "20 Nov – 26 Nov · ٢٠ نوفمبر – ٢٦ نوفمبر").
+  protected readonly comparisonLabel = computed<{ en: string; ar: string } | null>(() => {
+    const ov = this.overview();
+    const prevFrom = ov?.previousFrom ?? computeComparisonRange(this.from(), this.to())?.from;
+    const prevTo = ov?.previousTo ?? computeComparisonRange(this.from(), this.to())?.to;
+    if (!prevFrom || !prevTo) return null;
+    return {
+      en: formatHumanRange(prevFrom, prevTo, false),
+      ar: formatArabicRange(prevFrom, prevTo, false),
+    };
+  });
+
+  // Live counters displayed inside the 4 section tabs once their data is loaded.
+  protected readonly dailyTabCount = computed<number | null>(() =>
+    this.report() || this.overview() ? this.kpiActiveDays() : null,
+  );
+  protected readonly categoriesTabCount = computed<number | null>(() =>
+    this.categoriesReport() ? this.categoriesReport()!.categories.length : null,
+  );
+  protected readonly itemsTabCount = computed<number | null>(() =>
+    this.itemsReport() ? this.itemsReport()!.totalItemsCount : null,
+  );
+  protected readonly branchesTabCount = computed<number | null>(() => {
+    if (this.branchesReport()) return this.branchesReport()!.branches.length;
+    const scope = this.overview()?.branchScope;
+    return scope ? scope.branches.length : null;
   });
 
   protected readonly activePreset = computed<DatePreset | null>(() => {
