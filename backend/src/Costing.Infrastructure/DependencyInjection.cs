@@ -22,6 +22,7 @@ using Costing.Domain.StockMovements;
 using Costing.Domain.Suppliers;
 using Costing.Domain.Treasury;
 using Costing.Domain.Waste;
+using Costing.Infrastructure.Ai;
 using Costing.Infrastructure.Common;
 using Costing.Infrastructure.Reports;
 using Costing.Infrastructure.Identity;
@@ -145,6 +146,12 @@ public static class DependencyInjection
         services.AddScoped<StaffMealsService>();
         services.AddScoped<SupplierAccountsService>();
         services.AddScoped<StockCardService>();
+
+        // Gemini AI Assistant (read-only tool-calling agent).
+        services.Configure<GeminiOptions>(configuration.GetSection(GeminiOptions.Section));
+        services.AddHttpClient(GeminiAssistantService.ClientName, client => client.Timeout = TimeSpan.FromSeconds(45));
+        services.AddScoped<IGeminiToolRunner, AiToolExecutor>();
+        services.AddScoped<GeminiAssistantService>();
 
         // The system's users.
         services.AddScoped<UserDirectory>();

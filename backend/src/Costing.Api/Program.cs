@@ -39,11 +39,17 @@ builder.Services.AddRateLimiter(o =>
     {
         if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
             context.HttpContext.Response.Headers.RetryAfter = ((int)retryAfter.TotalSeconds).ToString(NumberFormatInfo.InvariantInfo);
-        await context.HttpContext.Response.WriteAsJsonAsync(
-            new { errors = new[] { "Too many sign-in attempts. Wait a minute and try again." } }, cancellationToken);
+        var isAi = context.HttpContext.Request.Path.StartsWithSegments("/api/ai");
+        var message = isAi
+            ? "Too many AI requests right now. Please wait a minute and try again. · تم تجاوز حد رسائل المساعد الذكي، يرجى الانتظار دقيقة والمحاولة مرة أخرى."
+            : "Too many sign-in attempts. Wait a minute and try again.";
+        await context.HttpContext.Response.WriteAsJsonAsync(new { errors = new[] { message } }, cancellationToken);
     };
     o.AddPolicy(AuthController.SignInRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+    o.AddPolicy(AiAssistantController.ChatRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
+        UserClaims.IdOf(context.User) ?? context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 

@@ -64,6 +64,19 @@
     }
   }
 
+  <button
+    type="button"
+    class="ai-trigger"
+    [class.open]="ai.open()"
+    (click)="ai.toggleDrawer()"
+    aria-label="AI Assistant"
+    [attr.aria-expanded]="ai.open()"
+    matTooltip="AI Assistant · المساعد الذكي"
+  >
+    <mat-icon>auto_awesome</mat-icon>
+    <span class="ai-label">AI Assistant <span class="ai-ar" lang="ar">المساعد الذكي</span></span>
+  </button>
+
   <button mat-button [matMenuTriggerFor]="userMenu" class="user">
     <span class="avatar" aria-hidden="true">{{ initials() }}</span>
     <span class="user-name">{{ auth.me()?.fullName }}</span>
@@ -99,3 +112,5 @@
 <main class="content">
   <router-outlet />
 </main>
+
+<app-ai-assistant-drawer />

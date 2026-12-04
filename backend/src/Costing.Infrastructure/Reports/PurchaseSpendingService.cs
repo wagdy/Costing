@@ -87,14 +87,14 @@ public sealed class PurchaseSpendingService(CostingDbContext db, IBusinessCalend
         Guid InvoiceId, PurchaseItemType ItemType, Guid ItemId, string Name, PurchaseCategory? Category, decimal Quantity, string Unit, decimal? Cost,
         bool IsVoucher = false);
 
-    public async Task<SpendingReport> GetAsync(DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    public async Task<SpendingReport> GetAsync(DateOnly from, DateOnly to, CancellationToken cancellationToken, Guid? branchId = null)
     {
         if (to < from)
             throw new DomainException("The first day must come before the last.");
         if (to > from.AddYears(5))
             throw new DomainException("Choose five years at most.");
 
-        var lines = await PostedLinesAsync(from, to, cancellationToken);
+        var lines = await PostedLinesAsync(from, to, cancellationToken, branchId);
         var priced = lines.Where(l => l.Cost is not null).ToList();
         var total = priced.Sum(l => l.Cost!.Value);
         var categories = priced

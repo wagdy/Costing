@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <!-- The HTTP API and the Angular app's files. -->
 
@@ -6,6 +6,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <UserSecretsId>fe759f0b-d1b8-4684-a4d7-967320cd8aa5</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

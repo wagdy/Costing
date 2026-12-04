@@ -8,6 +8,7 @@ import { MatToolbarModule } from '@angular/material/toolbar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { map } from 'rxjs';
+import { AiChatStore } from '../../core/ai/ai-assistant.api';
 import { AuthService } from '../../core/auth/auth.service';
 import { CanDirective } from '../../core/auth/can.directive';
 import { Permissions } from '../../core/auth/permissions';
@@ -16,17 +17,19 @@ import { BranchContext } from '../../core/settings/branch-context';
 import { Company } from '../../core/settings/company';
 import { branchTypeLabels } from '../../core/settings/company-structure';
 import { roleLabels } from '../../core/users/users.api';
+import { AiAssistantDrawer } from '../ai/ai-assistant-drawer';
 import { Approvals } from '../costing/approvals';
 
 // Everything after sign-in: the toolbar with its sections and the connection's state, and the
 // banner while the server cannot be reached.
 @Component({
   selector: 'app-shell',
-  imports: [CanDirective, MatButtonModule, MatIconModule, MatMenuModule, MatToolbarModule, MatTooltipModule, RouterLink, RouterLinkActive, RouterOutlet],
+  imports: [AiAssistantDrawer, CanDirective, MatButtonModule, MatIconModule, MatMenuModule, MatToolbarModule, MatTooltipModule, RouterLink, RouterLinkActive, RouterOutlet],
   templateUrl: './shell.html',
   styleUrl: './shell.scss',
 })
 export class Shell implements OnInit {
+  protected readonly ai = inject(AiChatStore);
   protected readonly auth = inject(AuthService);
   protected readonly connectivity = inject(ConnectivityService);
   // What waits for a manager, counted beside Costing & Financials.
