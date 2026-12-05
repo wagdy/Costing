@@ -89,4 +89,25 @@ public class PosManagementTests
         Assert.Null(linked.Permissions);
         Assert.Equal((hrId, "EMP-17", "Hall"), (linked.HrEmployeeId, linked.EmployeeCode, linked.Department));
     }
+
+    [Fact]
+    public void Password_hashes_use_ASPNET_Identity_v3_PBKDF2_SHA512_format_and_verify_reliably()
+    {
+        var hash = PosPasswordHash.Hash("StrongPass123!");
+        Assert.True(PosPasswordHash.Verify("StrongPass123!", hash));
+        Assert.False(PosPasswordHash.Verify("WrongPass123!", hash));
+        Assert.False(PosPasswordHash.Verify("StrongPass123!", "not-base64!"));
+        Assert.NotEqual(hash, PosPasswordHash.Hash("StrongPass123!"));
+
+        foreach (var bad in new[] { "", "short", "1234567", null })
+            Assert.Throws<DomainException>(() => PosPasswordHash.Check(bad));
+
+        // Deterministic Identity v3 vector (salt 00..0F, 100,000 iterations, PRF HMACSHA512).
+        var salt = Enumerable.Range(0, 16).Select(i => (byte)i).ToArray();
+        var deterministic = PosPasswordHash.Hash("OtantikBoss!2026", salt, PosPasswordHash.DefaultIterations);
+        var raw = Convert.FromBase64String(deterministic);
+        Assert.Equal(0x01, raw[0]);
+        Assert.Equal(13 + 16 + 32, raw.Length);
+        Assert.True(PosPasswordHash.Verify("OtantikBoss!2026", deterministic));
+    }
 }

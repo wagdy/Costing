@@ -60,6 +60,19 @@ public sealed class PosIntegrationController(ISender sender, IPosSyncJournal jou
         return Ok(config);
     }
 
+    // Idempotent, non-destructive bootstrap import of existing local POS staff into Costing's
+    // POS Users table (preserving exact hashes, email, HR link, role, and granular permissions).
+    [HttpPost("users/import")]
+    public async Task<ActionResult<Costing.Application.Pos.ImportPosUsersResultDto>> ImportUsers(
+        ImportPosUsersRequest request, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new Costing.Application.Pos.ImportPosUsersCommand(request.Users ?? []), cancellationToken);
+        await journal.WriteAsync(new PosSyncLog("users-import", PosSyncOutcome.Served,
+            $"POS staff imported: {result.Imported} added, {result.Backfilled} backfilled, {result.Skipped} unchanged ({result.Total} total)."),
+            cancellationToken);
+        return Ok(result);
+    }
+
     // The suppliers, for an expense the POS pays out of its drawer to one.
     [HttpGet("suppliers")]
     public async Task<IReadOnlyList<PosSupplierDto>> Suppliers(CancellationToken cancellationToken)
@@ -232,3 +245,5 @@ public sealed class PosIntegrationSettingsController(ISender sender) : Controlle
 }
 
 public sealed record PosLiveRequest(string? Url, string? Key);
+
+public sealed record ImportPosUsersRequest(IReadOnlyList<Costing.Application.Pos.ImportPosUserItem>? Users);

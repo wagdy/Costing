@@ -48,6 +48,10 @@ export interface PosUser {
   hrEmployeeId?: string | null;
   employeeCode?: string | null;
   department?: string | null;
+  email?: string | null;
+  hasPassword?: boolean;
+  passwordSetAtUtc?: string | null;
+  externalPosUserId?: string | null;
 }
 
 // A PIN only to set or reset it: four digits; left out, the one there is stays.
@@ -61,6 +65,8 @@ export interface PosUserInput {
   hrEmployeeId?: string | null;
   employeeCode?: string | null;
   department?: string | null;
+  email?: string | null;
+  password?: string | null;
 }
 
 export interface CreatePosUserFromHrInput {
@@ -70,6 +76,8 @@ export interface CreatePosUserFromHrInput {
   maxDiscountPercent: number | null;
   isActive: boolean;
   pin: string;
+  email?: string | null;
+  password?: string | null;
 }
 
 export type PosHrSource = 'Live' | 'Cached' | 'NotLinked' | 'Unreachable';
@@ -296,6 +304,14 @@ export class PosAdminApi {
 
   saveUser(id: string, input: PosUserInput): Observable<PosUser> {
     return this.http.put<PosUser>(`/api/pos/users/${id}`, input);
+  }
+
+  setUserPin(id: string, pin: string): Observable<PosUser> {
+    return this.http.put<PosUser>(`/api/pos/users/${id}/pin`, { pin });
+  }
+
+  setUserPassword(id: string, email: string | null, password: string | null): Observable<PosUser> {
+    return this.http.put<PosUser>(`/api/pos/users/${id}/password`, { email, password });
   }
 
   menuVisibility(): Observable<PosVisibilityCategory[]> {

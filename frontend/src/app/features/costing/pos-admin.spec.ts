@@ -10,6 +10,7 @@ import { NotifyService } from '../../core/ui/notify.service';
 import { PosDiscountDialog, PosDiscountDialogData } from './pos-discount-dialog';
 import { PosDiscountsPage } from './pos-discounts-page';
 import { PosMenuVisibilityPage } from './pos-menu-visibility-page';
+import { PosUserPasswordDialog, PosUserPinDialog } from './pos-user-credential-dialogs';
 import { PosUserDialog, PosUserDialogData } from './pos-user-dialog';
 import { PosUsersPage } from './pos-users-page';
 
@@ -39,7 +40,8 @@ function rule(overrides: Partial<PosDiscountRule>): PosDiscountRule {
 function user(overrides: Partial<PosUser>): PosUser {
   return {
     id: 'omar', name: 'Omar', role: 'Manager', permissions: null, maxDiscountPercent: null, isActive: true, hasPin: true, pinSetAtUtc: '2026-12-01T10:00:00Z',
-    updatedAtUtc: '2026-12-01T10:00:00Z', updatedBy: 'Boss', hrEmployeeId: null, employeeCode: null, department: null, ...overrides,
+    updatedAtUtc: '2026-12-01T10:00:00Z', updatedBy: 'Boss', hrEmployeeId: null, employeeCode: null, department: null,
+    email: null, hasPassword: false, passwordSetAtUtc: null, externalPosUserId: null, ...overrides,
   };
 }
 
@@ -56,7 +58,7 @@ const hrList: PosHrEmployeesResponse = {
 describe('POS in Costing (نقطة البيع)', () => {
   const api = {
     discounts: vi.fn(), saveDiscount: vi.fn(), deleteDiscount: vi.fn(), users: vi.fn(), hrEmployees: vi.fn(), permissionSchema: vi.fn(),
-    createUserFromHr: vi.fn(), saveUser: vi.fn(), menuVisibility: vi.fn(), showCategory: vi.fn(), showItem: vi.fn(),
+    createUserFromHr: vi.fn(), saveUser: vi.fn(), setUserPin: vi.fn(), setUserPassword: vi.fn(), menuVisibility: vi.fn(), showCategory: vi.fn(), showItem: vi.fn(),
   };
   const close = vi.fn();
   const notify = { info: vi.fn(), error: vi.fn() };
@@ -173,6 +175,45 @@ describe('POS in Costing (نقطة البيع)', () => {
     expect(api.saveUser).toHaveBeenCalledWith('sara', expect.objectContaining({
       name: 'Sara', isActive: false, hrEmployeeId: 'hr-2', employeeCode: 'EMP-22', department: 'Cashier',
     }));
+
+    // Row actions expose Permissions, PIN, Password, and Edit buttons directly.
+    expect(el.querySelector('button[aria-label="Permissions Sara"]')).not.toBeNull();
+    expect(el.querySelector('button[aria-label="PIN Sara"]')).not.toBeNull();
+    expect(el.querySelector('button[aria-label="Password Sara"]')).not.toBeNull();
+    expect(el.querySelector('button[aria-label="Edit Sara"]')).not.toBeNull();
+
+    // Empty state instructs the user to click Sync (مزامنة) in OtantikPOS.
+    TestBed.resetTestingModule();
+    api.users.mockReturnValue(of([]));
+    const empty = await render(PosUsersPage);
+    expect(text(empty.el)).toContain('Sync (مزامنة)');
+  });
+
+  it('validates and saves PIN and Email/Password via dedicated row dialogs', async () => {
+    const sara = user({ id: 'sara', name: 'Sara', role: 'Manager', email: 'sara@otantik.com', hasPassword: true });
+    api.setUserPin.mockReturnValue(of(sara));
+    api.setUserPassword.mockReturnValue(of(sara));
+
+    const pinDlg = await render(PosUserPinDialog, undefined, sara);
+    pinDlg.page['pin'].set('12');
+    await pinDlg.page['save']();
+    expect(pinDlg.page['problem']()).toContain('four digits');
+    pinDlg.page['pin'].set('7391');
+    await pinDlg.page['save']();
+    expect(api.setUserPin).toHaveBeenCalledWith('sara', '7391');
+
+    TestBed.resetTestingModule();
+    const pwdDlg = await render(PosUserPasswordDialog, undefined, sara);
+    pwdDlg.page['email'].set('invalid-email');
+    await pwdDlg.page['save']();
+    expect(pwdDlg.page['problem']()).toContain('email');
+    pwdDlg.page['email'].set('boss@otantik.com');
+    pwdDlg.page['password'].set('short');
+    await pwdDlg.page['save']();
+    expect(pwdDlg.page['problem']()).toContain('8 characters');
+    pwdDlg.page['password'].set('NewStrongPass123');
+    await pwdDlg.page['save']();
+    expect(api.setUserPassword).toHaveBeenCalledWith('sara', 'boss@otantik.com', 'NewStrongPass123');
   });
 
   it('runs the 3-step HR wizard: disables already-linked HR rows, preselects role defaults, toggles section All, and saves', async () => {

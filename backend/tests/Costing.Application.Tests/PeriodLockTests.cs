@@ -42,7 +42,7 @@ public class PeriodLockTests
         ["SaveComboOfferCommand"] = "menu", ["DeleteComboOfferCommand"] = "menu",
         // The POS's settings kept here (POS → Discounts, Users, Menu visibility): what it works by, not what happened.
         ["SavePosDiscountRuleCommand"] = "pos", ["DeletePosDiscountRuleCommand"] = "pos", ["SavePosUserCommand"] = "pos",
-        ["CreatePosUserFromHrCommand"] = "pos",
+        ["CreatePosUserFromHrCommand"] = "pos", ["SetPosUserPinCommand"] = "pos", ["SetPosUserPasswordCommand"] = "pos", ["ImportPosUsersCommand"] = "pos",
         ["SetPosCategoryVisibilityCommand"] = "pos", ["SetPosItemVisibilityCommand"] = "pos",
         ["SaveRecipeCommand"] = "recipes", ["SetRecipeCommand"] = "recipes", ["DeleteRecipeCommand"] = "recipes",
         ["RestoreRecipeCommand"] = "recipes", ["ImportRecipesCommand"] = "recipes", ["SaveRecipeCategoryCommand"] = "recipes",

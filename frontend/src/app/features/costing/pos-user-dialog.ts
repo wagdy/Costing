@@ -287,6 +287,24 @@ export interface PosUserDialogData {
           </mat-form-field>
         </div>
 
+        @if (role() === 'Manager' || email() || data.user?.hasPassword) {
+          <div class="cred-grid">
+            <mat-form-field appearance="outline">
+              <mat-label>Email (optional) · البريد الإلكتروني</mat-label>
+              <input matInput type="email" autocomplete="off" maxlength="256"
+                [ngModel]="email()" (ngModelChange)="email.set($event ?? '')" aria-label="Email" />
+              <mat-hint>For POS back-office login · لتسجيل الدخول إلى لوحة التحكم</mat-hint>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>{{ data.user?.hasPassword ? 'New password · كلمة مرور جديدة' : 'Password (optional) · كلمة المرور' }}</mat-label>
+              <input matInput type="password" autocomplete="new-password"
+                [ngModel]="password()" (ngModelChange)="password.set($event ?? '')" aria-label="Password" />
+              <mat-hint>{{ data.user?.hasPassword ? 'Blank keeps current password · فارغ يبقي الحالية' : 'At least 8 characters · 8 أحرف على الأقل' }}</mat-hint>
+            </mat-form-field>
+          </div>
+        }
+
         <div class="active-row">
           <mat-slide-toggle [checked]="isActive()" (change)="isActive.set($event.checked)" [disabled]="data.lastManager">
             Active · نشط
@@ -426,6 +444,8 @@ export class PosUserDialog {
   protected readonly maxDiscount = signal<number | null>(this.data.user?.maxDiscountPercent ?? null);
   protected readonly isActive = signal(this.data.user?.isActive ?? true);
   protected readonly pin = signal('');
+  protected readonly email = signal(this.data.user?.email ?? '');
+  protected readonly password = signal('');
   protected readonly saving = signal(false);
   protected readonly problem = signal<string | null>(null);
 
@@ -599,6 +619,21 @@ export class PosUserDialog {
       return;
     }
 
+    const email = this.email().trim();
+    const password = this.password();
+    if (email && (!email.includes('@') || email.startsWith('@') || email.endsWith('@'))) {
+      this.problem.set('Enter a valid email address: name@restaurant.com. · أدخل بريداً إلكترونياً صحيحاً.');
+      return;
+    }
+    if (password && password.length < 8) {
+      this.problem.set('A password is 8 characters at least. · كلمة المرور 8 أحرف على الأقل.');
+      return;
+    }
+    if (password && !email) {
+      this.problem.set('Enter an email address to sign in with a password. · أدخل البريد الإلكتروني أولاً.');
+      return;
+    }
+
     const permissions = normalizePosPermissionsForSave(this.role(), this.granted(), this.groups(), this.roleDefaults());
     const maxDiscountPercent = limit === null || `${limit}` === '' ? null : Number(limit);
 
@@ -614,6 +649,8 @@ export class PosUserDialog {
               maxDiscountPercent,
               isActive: this.isActive(),
               pin,
+              email: email || null,
+              password: password || null,
             }),
           )
         : await firstValueFrom(
@@ -627,6 +664,8 @@ export class PosUserDialog {
               hrEmployeeId: this.data.user!.hrEmployeeId ?? null,
               employeeCode: this.data.user!.employeeCode ?? null,
               department: this.data.user!.department ?? null,
+              email: email || (this.data.user!.email ? '' : null),
+              password: password || null,
             }),
           );
       this.ref.close(saved);

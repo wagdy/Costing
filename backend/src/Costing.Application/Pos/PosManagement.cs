@@ -114,11 +114,12 @@ internal sealed record PosMenuNames(IReadOnlyDictionary<int, MenuCategory> Categ
 
 // ---- Users (مستخدمو الكاشير) ----
 
-// HasPin: always, once saved; the PIN itself is never sent back.
+// HasPin / HasPassword: the PIN and password themselves are never sent back.
 public sealed record PosUserDto(
     Guid Id, string Name, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, bool IsActive, bool HasPin,
     DateTime PinSetAtUtc, DateTime UpdatedAtUtc, string UpdatedBy,
-    Guid? HrEmployeeId = null, string? EmployeeCode = null, string? Department = null);
+    Guid? HrEmployeeId = null, string? EmployeeCode = null, string? Department = null,
+    string? Email = null, bool HasPassword = false, DateTime? PasswordSetAtUtc = null, string? ExternalPosUserId = null);
 
 public sealed record PosHrEmployeeDto(
     Guid HrEmployeeId, string Name, string? Code, string? Department, string? Branch, bool HasPosAccount, string? PosUserName);
@@ -139,15 +140,40 @@ public sealed record GetPosPermissionSchemaQuery : IRequest<PosPermissionSchemaD
 // HR-backed creation (POST /api/pos/users): picks an active employee from HR, prevents duplicates,
 // and persists their HR identity, granular permissions, discount limit and salted PIN hash.
 public sealed record CreatePosUserFromHrCommand(
-    Guid HrEmployeeId, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, bool IsActive, string? Pin, string By = "")
+    Guid HrEmployeeId, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, bool IsActive, string? Pin, string By = "",
+    string? Email = null, string? Password = null)
     : IRequest<PosUserDto>, IRetryOnConflict;
 
 // Added (an id not saved yet: a PIN needed) or changed (a PIN given resets it). Permissions: null for
 // the role's own. Never the last active manager made something else or deactivated.
 public sealed record SavePosUserCommand(
     Guid Id, string Name, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, bool IsActive, string? Pin, string By = "",
-    Guid? HrEmployeeId = null, string? EmployeeCode = null, string? Department = null)
+    Guid? HrEmployeeId = null, string? EmployeeCode = null, string? Department = null, string? Email = null, string? Password = null)
     : IRequest<PosUserDto>, IRetryOnConflict;
+
+public sealed record SetPosUserPinCommand(Guid Id, string Pin, string By = "") : IRequest<PosUserDto>, IRetryOnConflict;
+
+public sealed record SetPosUserPasswordCommand(Guid Id, string? Email, string? Password, string By = "") : IRequest<PosUserDto>, IRetryOnConflict;
+
+// Idempotent, non-destructive bootstrap import of existing local POS users (POST api/integrations/pos/users/import).
+public sealed record ImportPosUserItem(
+    string? ExternalId,
+    string Name,
+    string? Email,
+    string Role,
+    Guid? HrEmployeeId,
+    string? EmployeeCode,
+    string? Department,
+    IReadOnlyList<string>? Permissions,
+    decimal? MaxDiscountPercent,
+    string? PinHash,
+    string? PasswordHash,
+    bool IsActive);
+
+public sealed record ImportPosUsersCommand(IReadOnlyList<ImportPosUserItem> Users, string By = "POS import")
+    : IRequest<ImportPosUsersResultDto>, IRetryOnConflict;
+
+public sealed record ImportPosUsersResultDto(int Imported, int Backfilled, int Skipped, int Total);
 
 public static class PosUserRules
 {
@@ -155,6 +181,11 @@ public static class PosUserRules
         "This is the only active POS manager: make someone else a manager first. · هذا آخر مدير نشط لنقطة البيع: عيّن مديرًا آخر أولاً.";
 
     public const string PinTaken = "Another member of staff has this PIN: choose another. · الرقم السري مستخدم لموظف آخر.";
+
+    public const string EmailTaken = "Another POS user already has this email address. · البريد الإلكتروني مستخدم لموظف آخر.";
+
+    public const string EmailRequiredForPassword =
+        "Enter an email address to sign in with a password. · أدخل البريد الإلكتروني لتفعيل تسجيل الدخول بكلمة المرور.";
 
     public const string HrEmployeeRequired =
         "Choose an employee from HR. · اختر موظفاً من شؤون العاملين.";
@@ -175,8 +206,8 @@ internal sealed class GetPosUsersHandler(IPosUserRepository users) : IRequestHan
         (await users.GetAllAsync(cancellationToken)).Select(Dto).ToList();
 
     public static PosUserDto Dto(PosUser u) =>
-        new(u.Id, u.Name, u.Role, u.Permissions, u.MaxDiscountPercent, u.IsActive, u.PinHash.Length > 0, u.PinSetAtUtc, u.UpdatedAtUtc, u.UpdatedBy,
-            u.HrEmployeeId, u.EmployeeCode, u.Department);
+        new(u.Id, u.Name, u.Role, u.Permissions, u.MaxDiscountPercent, u.IsActive, u.HasPin, u.PinSetAtUtc, u.UpdatedAtUtc, u.UpdatedBy,
+            u.HrEmployeeId, u.EmployeeCode, u.Department, u.Email, u.HasPassword, u.PasswordSetAtUtc, u.ExternalPosUserId);
 }
 
 internal sealed class GetPosPermissionSchemaHandler : IRequestHandler<GetPosPermissionSchemaQuery, PosPermissionSchemaDto>
@@ -293,6 +324,20 @@ internal sealed class CreatePosUserFromHrHandler(
         if (!request.IsActive)
             user.Change(employee.FullName, request.Role, request.Permissions, request.MaxDiscountPercent, false, request.By);
 
+        if (!string.IsNullOrWhiteSpace(request.Email))
+        {
+            var trimmedEmail = request.Email.Trim();
+            if (all.Any(u => string.Equals(u.Email, trimmedEmail, StringComparison.OrdinalIgnoreCase)))
+                throw new DomainException(PosUserRules.EmailTaken);
+            user.SetEmail(trimmedEmail, request.By);
+        }
+        if (!string.IsNullOrWhiteSpace(request.Password))
+        {
+            if (string.IsNullOrWhiteSpace(user.Email))
+                throw new DomainException(PosUserRules.EmailRequiredForPassword);
+            user.SetPasswordHash(PosPasswordHash.Hash(request.Password), request.By);
+        }
+
         users.Add(user);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return GetPosUsersHandler.Dto(user);
@@ -314,6 +359,13 @@ internal sealed class SavePosUserHandler(IPosUserRepository users, IUnitOfWork u
                 throw new ConflictException(PosUserRules.HrEmployeeAlreadyHasAccount);
         }
 
+        if (!string.IsNullOrWhiteSpace(request.Email))
+        {
+            var trimmedEmail = request.Email.Trim();
+            if (all.Any(u => u.Id != request.Id && string.Equals(u.Email, trimmedEmail, StringComparison.OrdinalIgnoreCase)))
+                throw new DomainException(PosUserRules.EmailTaken);
+        }
+
         // A PIN finds who it is at the terminal: never two active members of staff with the same one.
         string? pinHash = null;
         if (!string.IsNullOrWhiteSpace(request.Pin))
@@ -332,6 +384,14 @@ internal sealed class SavePosUserHandler(IPosUserRepository users, IUnitOfWork u
                 request.HrEmployeeId, request.EmployeeCode, request.Department);
             if (!request.IsActive)
                 user.Change(request.Name, request.Role, request.Permissions, request.MaxDiscountPercent, false, request.By);
+            if (!string.IsNullOrWhiteSpace(request.Email))
+                user.SetEmail(request.Email, request.By);
+            if (!string.IsNullOrWhiteSpace(request.Password))
+            {
+                if (string.IsNullOrWhiteSpace(user.Email))
+                    throw new DomainException(PosUserRules.EmailRequiredForPassword);
+                user.SetPasswordHash(PosPasswordHash.Hash(request.Password), request.By);
+            }
             users.Add(user);
         }
         else
@@ -340,7 +400,7 @@ internal sealed class SavePosUserHandler(IPosUserRepository users, IUnitOfWork u
             if (user.IsActiveManager && (request.Role != PosUserRole.Manager || !request.IsActive) && !all.Any(u => u.Id != user.Id && u.IsActiveManager))
                 throw new DomainException(PosUserRules.LastManager);
             // Made active again with a PIN someone else has since taken.
-            if (!user.IsActive && request.IsActive && pinHash is null && all.Any(u => u.Id != user.Id && u.IsActive && u.PinHash == user.PinHash))
+            if (!user.IsActive && request.IsActive && pinHash is null && user.HasPin && all.Any(u => u.Id != user.Id && u.IsActive && u.PinHash == user.PinHash))
                 throw new DomainException(PosUserRules.PinTaken);
             var effectiveName = user.HrEmployeeId is not null && string.IsNullOrWhiteSpace(request.Name) ? user.Name : request.Name;
             user.Change(effectiveName, request.Role, request.Permissions, request.MaxDiscountPercent, request.IsActive, request.By);
@@ -348,9 +408,138 @@ internal sealed class SavePosUserHandler(IPosUserRepository users, IUnitOfWork u
                 user.LinkHr(hrId, request.EmployeeCode, request.Department, request.By);
             if (pinHash is not null)
                 user.SetPin(pinHash, request.By);
+            // Preserve existing Email/PasswordHash when omitted; update only when explicitly provided.
+            if (request.Email is not null)
+                user.SetEmail(request.Email, request.By);
+            if (!string.IsNullOrWhiteSpace(request.Password))
+            {
+                if (string.IsNullOrWhiteSpace(user.Email))
+                    throw new DomainException(PosUserRules.EmailRequiredForPassword);
+                user.SetPasswordHash(PosPasswordHash.Hash(request.Password), request.By);
+            }
         }
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return GetPosUsersHandler.Dto(user);
+    }
+}
+
+internal sealed class SetPosUserPinHandler(IPosUserRepository users, IUnitOfWork unitOfWork) : IRequestHandler<SetPosUserPinCommand, PosUserDto>
+{
+    public async Task<PosUserDto> Handle(SetPosUserPinCommand request, CancellationToken cancellationToken)
+    {
+        var all = await users.GetAllAsync(cancellationToken);
+        var user = all.SingleOrDefault(u => u.Id == request.Id) ?? throw new NotFoundException(nameof(PosUser), request.Id);
+        var pin = PosPinHash.Check(request.Pin);
+        if (all.Any(u => u.Id != user.Id && u.IsActive && PosPinHash.Verify(pin, u.PinHash)))
+            throw new DomainException(PosUserRules.PinTaken);
+        user.SetPin(PosPinHash.Hash(pin), request.By);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return GetPosUsersHandler.Dto(user);
+    }
+}
+
+internal sealed class SetPosUserPasswordHandler(IPosUserRepository users, IUnitOfWork unitOfWork) : IRequestHandler<SetPosUserPasswordCommand, PosUserDto>
+{
+    public async Task<PosUserDto> Handle(SetPosUserPasswordCommand request, CancellationToken cancellationToken)
+    {
+        var all = await users.GetAllAsync(cancellationToken);
+        var user = all.SingleOrDefault(u => u.Id == request.Id) ?? throw new NotFoundException(nameof(PosUser), request.Id);
+
+        if (request.Email is not null)
+        {
+            var trimmed = request.Email.Trim();
+            if (trimmed.Length > 0 && all.Any(u => u.Id != user.Id && string.Equals(u.Email, trimmed, StringComparison.OrdinalIgnoreCase)))
+                throw new DomainException(PosUserRules.EmailTaken);
+            user.SetEmail(trimmed.Length == 0 ? null : trimmed, request.By);
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Password))
+        {
+            if (string.IsNullOrWhiteSpace(user.Email))
+                throw new DomainException(PosUserRules.EmailRequiredForPassword);
+            user.SetPasswordHash(PosPasswordHash.Hash(request.Password), request.By);
+        }
+        else if (!user.HasPassword)
+        {
+            throw new DomainException($"A password is {PosUser.MinPasswordLength} characters at least. · كلمة المرور {PosUser.MinPasswordLength} أحرف على الأقل.");
+        }
+
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return GetPosUsersHandler.Dto(user);
+    }
+}
+
+internal sealed class ImportPosUsersHandler(IPosUserRepository users, IUnitOfWork unitOfWork)
+    : IRequestHandler<ImportPosUsersCommand, ImportPosUsersResultDto>
+{
+    public async Task<ImportPosUsersResultDto> Handle(ImportPosUsersCommand request, CancellationToken cancellationToken)
+    {
+        var existing = (await users.GetAllAsync(cancellationToken)).ToList();
+        var (imported, backfilled, skipped) = (0, 0, 0);
+
+        foreach (var item in request.Users ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(item.Name))
+            {
+                skipped++;
+                continue;
+            }
+            if (!Enum.TryParse<PosUserRole>(item.Role, true, out var role) || !Enum.IsDefined(role))
+            {
+                skipped++;
+                continue;
+            }
+            // Skip entries that have neither PIN nor password hash (cannot sign in anywhere).
+            if (string.IsNullOrWhiteSpace(item.PinHash) && string.IsNullOrWhiteSpace(item.PasswordHash))
+            {
+                skipped++;
+                continue;
+            }
+
+            var extId = string.IsNullOrWhiteSpace(item.ExternalId) ? null : item.ExternalId.Trim();
+            var hrId = item.HrEmployeeId is { } h && h != Guid.Empty ? h : (Guid?)null;
+            var email = string.IsNullOrWhiteSpace(item.Email) ? null : item.Email.Trim();
+            var normalizedName = item.Name.Trim();
+
+            var match =
+                (extId is not null ? existing.FirstOrDefault(u => string.Equals(u.ExternalPosUserId, extId, StringComparison.OrdinalIgnoreCase)) : null)
+                ?? (hrId is not null ? existing.FirstOrDefault(u => u.HrEmployeeId == hrId) : null)
+                ?? (email is not null ? existing.FirstOrDefault(u => string.Equals(u.Email, email, StringComparison.OrdinalIgnoreCase)) : null)
+                ?? existing.FirstOrDefault(u => string.Equals(u.Name.Trim(), normalizedName, StringComparison.OrdinalIgnoreCase));
+
+            if (match is not null)
+            {
+                var safeHr = hrId is not null && existing.All(u => u.Id == match.Id || u.HrEmployeeId != hrId) ? hrId : null;
+                var safeExt = extId is not null && existing.All(u => u.Id == match.Id || !string.Equals(u.ExternalPosUserId, extId, StringComparison.OrdinalIgnoreCase)) ? extId : null;
+                var safeEmail = email is not null && existing.All(u => u.Id == match.Id || !string.Equals(u.Email, email, StringComparison.OrdinalIgnoreCase)) ? email : null;
+                if (match.BackfillFromPosImport(safeExt, safeEmail, item.PasswordHash, item.PinHash, safeHr, item.EmployeeCode, item.Department, request.By))
+                    backfilled++;
+                else
+                    skipped++;
+                continue;
+            }
+
+            // Filter any unrecognized keys gracefully so an import never fails because of legacy/extra permission tokens.
+            IReadOnlyList<string>? validPermissions = null;
+            if (role != PosUserRole.Manager && item.Permissions is not null)
+                validPermissions = item.Permissions.Where(p => PosPermissions.All.Contains(p)).Distinct(StringComparer.Ordinal).ToList();
+
+            var safeNewHr = hrId is not null && existing.All(u => u.HrEmployeeId != hrId) ? hrId : null;
+            var safeNewExt = extId is not null && existing.All(u => !string.Equals(u.ExternalPosUserId, extId, StringComparison.OrdinalIgnoreCase)) ? extId : null;
+            var safeNewEmail = email is not null && existing.All(u => !string.Equals(u.Email, email, StringComparison.OrdinalIgnoreCase)) ? email : null;
+
+            var created = PosUser.ImportFromPos(
+                Guid.NewGuid(), safeNewExt, normalizedName, safeNewEmail, role, validPermissions, item.MaxDiscountPercent,
+                item.PinHash, item.PasswordHash, item.IsActive, safeNewHr, item.EmployeeCode, item.Department, request.By);
+            users.Add(created);
+            existing.Add(created);
+            imported++;
+        }
+
+        if (imported > 0 || backfilled > 0)
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return new ImportPosUsersResultDto(imported, backfilled, skipped, existing.Count);
     }
 }
 
@@ -421,11 +610,11 @@ public sealed record PosConfigDiscountDto(
     Guid Id, string Code, string NameEn, string? NameAr, PosDiscountType Type, decimal Value, PosDiscountScope Scope, IReadOnlyList<string> CategoryCodes,
     IReadOnlyList<string> CategoryNames, IReadOnlyList<int> ItemCodes, bool RequiresManagerPin, bool VatOnOriginalPrice, int SortOrder);
 
-// A member of staff as the POS keeps them: the PIN as its salted hash (PosPinHash), never as typed;
+// A member of staff as the POS keeps them: the PIN and password as salted hashes, never as typed;
 // inactive ones too, so the POS signs them out.
 public sealed record PosConfigUserDto(
     Guid Id, string Name, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, string PinHash, bool IsActive,
-    Guid? HrEmployeeId = null);
+    Guid? HrEmployeeId = null, string? Email = null, string? PasswordHash = null, string? ExternalPosUserId = null);
 
 // Version: what the rest says, as a hash (the ETag): unchanged, the POS has it already.
 // ManagesUsers / ManagesDiscounts: Costing keeps them (any saved here): the POS's own screens say so.
@@ -448,7 +637,9 @@ internal sealed class GetPosConfigHandler(IPosDiscountRuleRepository rules, IPos
             r.Id, r.Code, r.NameEn, r.NameAr, r.Type, r.Value, r.Scope, r.CategoryIds.Select(id => $"C{id}").ToList(),
             r.CategoryIds.Select(id => categories.TryGetValue(id, out var c) ? c.Name : null).OfType<string>().ToList(), r.ItemIds, r.RequiresManagerPin,
             r.VatOnOriginalPrice, r.SortOrder)).ToList();
-        var staff = allUsers.Select(u => new PosConfigUserDto(u.Id, u.Name, u.Role, u.Permissions, u.MaxDiscountPercent, u.PinHash, u.IsActive, u.HrEmployeeId)).ToList();
+        var staff = allUsers.Select(u => new PosConfigUserDto(
+            u.Id, u.Name, u.Role, u.Permissions, u.MaxDiscountPercent, u.PinHash, u.IsActive,
+            u.HrEmployeeId, u.Email, u.PasswordHash, u.ExternalPosUserId)).ToList();
         var (managesUsers, managesDiscounts) = (allUsers.Count > 0, allRules.Count > 0);
         var version = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(new { managesUsers, managesDiscounts, discounts, staff }, Json))))[..16];

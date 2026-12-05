@@ -24,6 +24,8 @@ namespace Costing.Api.Controllers;
 public sealed class PosManagementController(ISender sender) : ControllerBase
 {
     public sealed record VisibilityRequest(bool Show);
+    public sealed record SetPinRequest(string Pin);
+    public sealed record SetPasswordRequest(string? Email, string? Password);
 
     private string By => User.FindFirst(UserClaims.Name)?.Value ?? "a manager";
 
@@ -70,6 +72,16 @@ public sealed class PosManagementController(ISender sender) : ControllerBase
     [HttpPut("users/{id:guid}")]
     public Task<PosUserDto> SaveUser(Guid id, SavePosUserCommand request, CancellationToken cancellationToken) =>
         sender.Send(request with { Id = id, By = By }, cancellationToken);
+
+    [Authorize(Policy = Permissions.UsersManage)]
+    [HttpPut("users/{id:guid}/pin")]
+    public Task<PosUserDto> SetUserPin(Guid id, SetPinRequest request, CancellationToken cancellationToken) =>
+        sender.Send(new SetPosUserPinCommand(id, request.Pin, By), cancellationToken);
+
+    [Authorize(Policy = Permissions.UsersManage)]
+    [HttpPut("users/{id:guid}/password")]
+    public Task<PosUserDto> SetUserPassword(Guid id, SetPasswordRequest request, CancellationToken cancellationToken) =>
+        sender.Send(new SetPosUserPasswordCommand(id, request.Email, request.Password, By), cancellationToken);
 
     [HttpGet("menu-visibility")]
     public Task<IReadOnlyList<PosVisibilityCategoryDto>> MenuVisibility(CancellationToken cancellationToken) =>

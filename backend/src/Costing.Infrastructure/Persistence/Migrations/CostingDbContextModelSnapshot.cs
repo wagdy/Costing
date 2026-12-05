@@ -1967,9 +1967,17 @@ namespace Costing.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("Email")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
                     b.Property<string>("EmployeeCode")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
+
+                    b.Property<string>("ExternalPosUserId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<Guid?>("HrEmployeeId")
                         .HasColumnType("uuid");
@@ -1985,6 +1993,13 @@ namespace Costing.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("PasswordHash")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<DateTime?>("PasswordSetAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.PrimitiveCollection<string[]>("Permissions")
                         .HasColumnType("text[]");
@@ -2017,6 +2032,10 @@ namespace Costing.Infrastructure.Persistence.Migrations
                         .HasColumnName("xmin");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ExternalPosUserId")
+                        .IsUnique()
+                        .HasFilter("\"ExternalPosUserId\" IS NOT NULL");
 
                     b.HasIndex("HrEmployeeId")
                         .IsUnique()

@@ -125,6 +125,10 @@ public sealed class PosUser : AggregateRoot
     public const int MaxNameLength = 200;
     public const int MaxCodeLength = 50;
     public const int MaxDepartmentLength = 100;
+    public const int MaxEmailLength = 256;
+    public const int MaxPasswordHashLength = 256;
+    public const int MaxExternalIdLength = 64;
+    public const int MinPasswordLength = 8;
 
     private PosUser() { }
 
@@ -143,6 +147,50 @@ public sealed class PosUser : AggregateRoot
         SetPin(pinHash, by);
     }
 
+    // Non-destructive import from an existing local POS account (preserves exact hashes, email,
+    // HR link, role, permissions, discount limit, and active state — even password-only managers
+    // who do not have a PIN yet).
+    public static PosUser ImportFromPos(
+        Guid id,
+        string? externalPosUserId,
+        string name,
+        string? email,
+        PosUserRole role,
+        IEnumerable<string>? permissions,
+        decimal? maxDiscountPercent,
+        string? pinHash,
+        string? passwordHash,
+        bool isActive,
+        Guid? hrEmployeeId,
+        string? employeeCode,
+        string? department,
+        string by)
+    {
+        var user = new PosUser
+        {
+            Id = id == Guid.Empty ? Guid.NewGuid() : id,
+            CreatedAtUtc = DateTime.UtcNow,
+            ExternalPosUserId = Short(externalPosUserId, MaxExternalIdLength),
+            HrEmployeeId = hrEmployeeId is { } hr && hr != Guid.Empty ? hr : null,
+            EmployeeCode = Short(employeeCode, MaxCodeLength),
+            Department = Short(department, MaxDepartmentLength),
+        };
+        user.Change(name, role, permissions, maxDiscountPercent, isActive, by);
+        if (!string.IsNullOrWhiteSpace(email))
+            user.SetEmail(email, by);
+        if (!string.IsNullOrWhiteSpace(pinHash))
+        {
+            user.PinHash = pinHash.Trim();
+            user.PinSetAtUtc = DateTime.UtcNow;
+        }
+        if (!string.IsNullOrWhiteSpace(passwordHash))
+        {
+            user.PasswordHash = passwordHash.Trim();
+            user.PasswordSetAtUtc = DateTime.UtcNow;
+        }
+        return user;
+    }
+
     public string Name { get; private set; } = string.Empty;
     public PosUserRole Role { get; private set; }
 
@@ -154,6 +202,14 @@ public sealed class PosUser : AggregateRoot
     public DateTime PinSetAtUtc { get; private set; }
     public bool IsActive { get; private set; }
 
+    // Optional back-office email + ASP.NET Core Identity v3 password hash (for managers / email sign-in).
+    public string? Email { get; private set; }
+    public string? PasswordHash { get; private set; }
+    public DateTime? PasswordSetAtUtc { get; private set; }
+
+    // Original local user id from OtantikPOS when imported, used for idempotent linking.
+    public string? ExternalPosUserId { get; private set; }
+
     // The HR employee this POS account belongs to (null only for legacy accounts created before HR linking).
     public Guid? HrEmployeeId { get; private set; }
     public string? EmployeeCode { get; private set; }
@@ -164,6 +220,8 @@ public sealed class PosUser : AggregateRoot
     public string UpdatedBy { get; private set; } = string.Empty;
 
     public bool IsActiveManager => IsActive && Role == PosUserRole.Manager;
+    public bool HasPin => !string.IsNullOrWhiteSpace(PinHash);
+    public bool HasPassword => !string.IsNullOrWhiteSpace(PasswordHash);
 
     public void Change(string name, PosUserRole role, IEnumerable<string>? permissions, decimal? maxDiscountPercent, bool isActive, string by)
     {
@@ -202,6 +260,89 @@ public sealed class PosUser : AggregateRoot
         PinSetAtUtc = DateTime.UtcNow;
         UpdatedAtUtc = PinSetAtUtc;
         UpdatedBy = by;
+    }
+
+    public void SetEmail(string? email, string by)
+    {
+        var trimmed = (email ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            Email = null;
+            UpdatedAtUtc = DateTime.UtcNow;
+            UpdatedBy = by;
+            return;
+        }
+        if (trimmed.Length > MaxEmailLength || !trimmed.Contains('@') || trimmed.StartsWith('@') || trimmed.EndsWith('@'))
+            throw new DomainException("Enter a valid email address: name@restaurant.com. · أدخل بريداً إلكترونياً صحيحاً.");
+        Email = trimmed;
+        UpdatedAtUtc = DateTime.UtcNow;
+        UpdatedBy = by;
+    }
+
+    public void SetPasswordHash(string passwordHash, string by)
+    {
+        if (string.IsNullOrWhiteSpace(passwordHash))
+            throw new DomainException($"A password is {MinPasswordLength} characters at least. · كلمة المرور 8 أحرف على الأقل.");
+        PasswordHash = passwordHash.Trim();
+        PasswordSetAtUtc = DateTime.UtcNow;
+        UpdatedAtUtc = PasswordSetAtUtc.Value;
+        UpdatedBy = by;
+    }
+
+    // Backfills only missing metadata/credentials from an idempotent POS import; never overwrites
+    // values already managed in Costing.
+    public bool BackfillFromPosImport(
+        string? externalPosUserId, string? email, string? passwordHash, string? pinHash,
+        Guid? hrEmployeeId, string? employeeCode, string? department, string by)
+    {
+        var changed = false;
+        if (ExternalPosUserId is null && Short(externalPosUserId, MaxExternalIdLength) is { } ext)
+        {
+            ExternalPosUserId = ext;
+            changed = true;
+        }
+        if (Email is null && !string.IsNullOrWhiteSpace(email))
+        {
+            var trimmed = email.Trim();
+            if (trimmed.Length <= MaxEmailLength && trimmed.Contains('@') && !trimmed.StartsWith('@') && !trimmed.EndsWith('@'))
+            {
+                Email = trimmed;
+                changed = true;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(PasswordHash) && !string.IsNullOrWhiteSpace(passwordHash))
+        {
+            PasswordHash = passwordHash.Trim();
+            PasswordSetAtUtc = DateTime.UtcNow;
+            changed = true;
+        }
+        if (string.IsNullOrWhiteSpace(PinHash) && !string.IsNullOrWhiteSpace(pinHash))
+        {
+            PinHash = pinHash.Trim();
+            PinSetAtUtc = DateTime.UtcNow;
+            changed = true;
+        }
+        if (HrEmployeeId is null && hrEmployeeId is { } hr && hr != Guid.Empty)
+        {
+            HrEmployeeId = hr;
+            changed = true;
+        }
+        if (EmployeeCode is null && Short(employeeCode, MaxCodeLength) is { } code)
+        {
+            EmployeeCode = code;
+            changed = true;
+        }
+        if (Department is null && Short(department, MaxDepartmentLength) is { } dept)
+        {
+            Department = dept;
+            changed = true;
+        }
+        if (changed)
+        {
+            UpdatedAtUtc = DateTime.UtcNow;
+            UpdatedBy = by;
+        }
+        return changed;
     }
 
     private static string? Short(string? value, int max) =>
@@ -319,10 +460,13 @@ public static class PosPermissions
 // A POS PIN as a salted hash, never as typed: PBKDF2 with SHA-256, so the POS can check a PIN typed at
 // its terminal against it, offline, with no key of Costing's. Written as
 //   pbkdf2-sha256$<iterations>$<salt, base64>$<hash, base64>
-// The POS reads the same format (its PortablePin).
+// The POS reads the same format (its PortablePin). Imported local POS accounts may also carry
+//   pos-digest$<hmac-sha256, base64>
+// which preserves their existing local terminal PIN until an admin sets a new PIN in Costing.
 public static class PosPinHash
 {
     public const string Scheme = "pbkdf2-sha256";
+    public const string LocalDigestPrefix = "pos-digest$";
     public const int Iterations = 20_000;
     private const int SaltBytes = 16;
     private const int HashBytes = 32;
@@ -361,6 +505,103 @@ public static class PosPinHash
         {
             return false;
         }
+    }
+}
+
+// Back-office password hash compatible byte-for-byte with ASP.NET Core Identity's
+// PasswordHasher<UserAccount> (v3 format: 0x01 + PRF HMACSHA512 [2] + 100,000 iterations +
+// 16-byte salt + 32-byte PBKDF2-SHA512 subkey, Base64-encoded), used by OtantikPOS.
+public static class PosPasswordHash
+{
+    private const byte FormatV2 = 0x00;
+    private const byte FormatV3 = 0x01;
+    private const int PrfHmacSha1 = 0;
+    private const int PrfHmacSha256 = 1;
+    private const int PrfHmacSha512 = 2;
+    public const int DefaultIterations = 100_000;
+    private const int SaltSize = 16;
+    private const int SubkeyLength = 32;
+
+    public static string Check(string? password)
+    {
+        if (string.IsNullOrEmpty(password) || password.Length < PosUser.MinPasswordLength)
+            throw new DomainException($"A password is {PosUser.MinPasswordLength} characters at least. · كلمة المرور {PosUser.MinPasswordLength} أحرف على الأقل.");
+        return password;
+    }
+
+    public static string Hash(string password) => Hash(Check(password), RandomNumberGenerator.GetBytes(SaltSize), DefaultIterations);
+
+    public static string Hash(string password, byte[] salt, int iterations)
+    {
+        var subkey = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, iterations, HashAlgorithmName.SHA512, SubkeyLength);
+        var output = new byte[13 + salt.Length + subkey.Length];
+        output[0] = FormatV3;
+        WriteNetworkByteOrder(output, 1, (uint)PrfHmacSha512);
+        WriteNetworkByteOrder(output, 5, (uint)iterations);
+        WriteNetworkByteOrder(output, 9, (uint)salt.Length);
+        Buffer.BlockCopy(salt, 0, output, 13, salt.Length);
+        Buffer.BlockCopy(subkey, 0, output, 13 + salt.Length, subkey.Length);
+        return Convert.ToBase64String(output);
+    }
+
+    public static bool Verify(string? password, string? hashedPassword)
+    {
+        if (string.IsNullOrEmpty(password) || string.IsNullOrWhiteSpace(hashedPassword))
+            return false;
+        byte[] decoded;
+        try
+        {
+            decoded = Convert.FromBase64String(hashedPassword.Trim());
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+        if (decoded.Length == 0)
+            return false;
+
+        if (decoded[0] == FormatV3 && decoded.Length >= 13)
+        {
+            var prf = (int)ReadNetworkByteOrder(decoded, 1);
+            var iterations = (int)ReadNetworkByteOrder(decoded, 5);
+            var saltLength = (int)ReadNetworkByteOrder(decoded, 9);
+            if (saltLength < 16 || iterations < 1000 || 13 + saltLength >= decoded.Length)
+                return false;
+            var algorithm = prf switch
+            {
+                PrfHmacSha1 => HashAlgorithmName.SHA1,
+                PrfHmacSha256 => HashAlgorithmName.SHA256,
+                PrfHmacSha512 => HashAlgorithmName.SHA512,
+                _ => default,
+            };
+            if (algorithm == default)
+                return false;
+            var salt = decoded.AsSpan(13, saltLength);
+            var expected = decoded.AsSpan(13 + saltLength);
+            var actual = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, iterations, algorithm, expected.Length);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
+
+        if (decoded[0] == FormatV2 && decoded.Length == 1 + 16 + 32)
+        {
+            var salt = decoded.AsSpan(1, 16);
+            var expected = decoded.AsSpan(17, 32);
+            var actual = Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), salt, 1000, HashAlgorithmName.SHA1, 32);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        }
+
+        return false;
+    }
+
+    private static uint ReadNetworkByteOrder(byte[] buffer, int offset) =>
+        ((uint)buffer[offset] << 24) | ((uint)buffer[offset + 1] << 16) | ((uint)buffer[offset + 2] << 8) | buffer[offset + 3];
+
+    private static void WriteNetworkByteOrder(byte[] buffer, int offset, uint value)
+    {
+        buffer[offset] = (byte)(value >> 24);
+        buffer[offset + 1] = (byte)(value >> 16);
+        buffer[offset + 2] = (byte)(value >> 8);
+        buffer[offset + 3] = (byte)value;
     }
 }
 

@@ -113,4 +113,70 @@ public class PosUsersHrTests
         Assert.Equal(20m, syncedMona.MaxDiscountPercent);
         Assert.True(PosPinHash.Verify("1357", syncedMona.PinHash));
     }
+
+    [Fact]
+    public async Task Pos_import_is_idempotent_non_destructive_and_edits_propagate_through_config_with_new_etag()
+    {
+        var bossPasswordHash = PosPasswordHash.Hash("BossPass#2026");
+        var cashierPinHash = PosPinHash.Hash("4826");
+        var localPinDigest = PosPinHash.LocalDigestPrefix + "abc123LocalHmacDigest==";
+
+        // First bootstrap import from OtantikPOS: manager (email + password + local PIN digest) + cashier (HR + custom perms + portable PIN).
+        var first = await _costing.Send(new ImportPosUsersCommand(
+        [
+            new ImportPosUserItem("pos-mgr-1", "Boss Manager", "boss@otantik.com", "Manager", null, null, null, null, null, localPinDigest, bossPasswordHash, true),
+            new ImportPosUserItem("pos-cash-1", "Mona Adel", null, "Cashier", _hrMona, "EMP-17", "Front of House",
+                ["service.terminal", "service.floor", "action.settle"], 15, cashierPinHash, null, true),
+        ]));
+        Assert.Equal((2, 0, 0, 2), (first.Imported, first.Backfilled, first.Skipped, first.Total));
+
+        var importedUsers = await _costing.Send(new GetPosUsersQuery());
+        var boss = importedUsers.Single(u => u.Email == "boss@otantik.com");
+        var mona = importedUsers.Single(u => u.HrEmployeeId == _hrMona);
+        Assert.Equal((true, true, "pos-mgr-1"), (boss.HasPin, boss.HasPassword, boss.ExternalPosUserId));
+        Assert.Equal(["service.terminal", "service.floor", "action.settle"], mona.Permissions);
+
+        // Edit Mona's permissions in Costing; re-running the POS import must NOT overwrite Costing's managed permissions or create duplicates!
+        var updatedMona = await _costing.Send(new SavePosUserCommand(
+            mona.Id, mona.Name, PosUserRole.Cashier, ["service.terminal", "action.settle", "reports.view"], 25, true, null, "Admin"));
+        Assert.Equal((_hrMona, "pos-cash-1"), (updatedMona.HrEmployeeId, updatedMona.ExternalPosUserId));
+
+        var second = await _costing.Send(new ImportPosUsersCommand(
+        [
+            new ImportPosUserItem("pos-mgr-1", "Boss Manager", "boss@otantik.com", "Manager", null, null, null, null, null, localPinDigest, bossPasswordHash, true),
+            new ImportPosUserItem("pos-cash-1", "Mona Adel", "mona@otantik.com", "Cashier", _hrMona, "EMP-17", "Front of House",
+                ["service.terminal"], 5, cashierPinHash, null, true),
+        ]));
+        // Boss unchanged (skipped); Mona had empty email so email was backfilled without overwriting her Costing permissions/discount!
+        Assert.Equal((0, 1, 1, 2), (second.Imported, second.Backfilled, second.Skipped, second.Total));
+        var afterReimport = (await _costing.Send(new GetPosUsersQuery())).Single(u => u.Id == mona.Id);
+        Assert.Equal("mona@otantik.com", afterReimport.Email);
+        Assert.Equal(25m, afterReimport.MaxDiscountPercent);
+        Assert.Equal(["service.terminal", "action.settle", "reports.view"], afterReimport.Permissions);
+
+        // Verify PIN, Password/Email, and Permission edits each propagate in GetPosConfigQuery and bump the ETag version.
+        var cfg1 = await _costing.Send(new GetPosConfigQuery());
+        Assert.Equal(bossPasswordHash, cfg1.Users.Single(u => u.Id == boss.Id).PasswordHash);
+        Assert.Equal(localPinDigest, cfg1.Users.Single(u => u.Id == boss.Id).PinHash);
+
+        await _costing.Send(new SetPosUserPinCommand(boss.Id, "9182", "Admin"));
+        var cfg2 = await _costing.Send(new GetPosConfigQuery());
+        Assert.NotEqual(cfg1.Version, cfg2.Version);
+        Assert.True(PosPinHash.Verify("9182", cfg2.Users.Single(u => u.Id == boss.Id).PinHash));
+
+        await _costing.Send(new SetPosUserPasswordCommand(boss.Id, "owner@otantik.com", "NewBossPass#2026", "Admin"));
+        var cfg3 = await _costing.Send(new GetPosConfigQuery());
+        Assert.NotEqual(cfg2.Version, cfg3.Version);
+        var syncedBoss = cfg3.Users.Single(u => u.Id == boss.Id);
+        Assert.Equal("owner@otantik.com", syncedBoss.Email);
+        Assert.True(PosPasswordHash.Verify("NewBossPass#2026", syncedBoss.PasswordHash));
+
+        // Saving other fields via SavePosUserCommand without email/password/pin preserves them intact.
+        await _costing.Send(new SavePosUserCommand(boss.Id, "Boss Manager", PosUserRole.Manager, null, 50, true, null, "Admin"));
+        var cfg4 = await _costing.Send(new GetPosConfigQuery());
+        var bossAfterSave = cfg4.Users.Single(u => u.Id == boss.Id);
+        Assert.Equal("owner@otantik.com", bossAfterSave.Email);
+        Assert.True(PosPasswordHash.Verify("NewBossPass#2026", bossAfterSave.PasswordHash));
+        Assert.True(PosPinHash.Verify("9182", bossAfterSave.PinHash));
+    }
 }
