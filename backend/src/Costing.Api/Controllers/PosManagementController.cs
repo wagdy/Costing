@@ -48,6 +48,25 @@ public sealed class PosManagementController(ISender sender) : ControllerBase
     public Task<IReadOnlyList<PosUserDto>> Users(CancellationToken cancellationToken) => sender.Send(new GetPosUsersQuery(), cancellationToken);
 
     [Authorize(Policy = Permissions.UsersManage)]
+    [HttpGet("users/hr-employees")]
+    public Task<PosHrEmployeesDto> HrEmployees([FromQuery] bool refresh = false, CancellationToken cancellationToken = default) =>
+        sender.Send(new GetPosHrEmployeesQuery(refresh), cancellationToken);
+
+    [HttpGet("users/permission-schema")]
+    public Task<PosPermissionSchemaDto> PermissionSchema(CancellationToken cancellationToken) =>
+        sender.Send(new GetPosPermissionSchemaQuery(), cancellationToken);
+
+    [Authorize(Policy = Permissions.UsersManage)]
+    [HttpPost("users")]
+    public async Task<ActionResult<PosUserDto>> CreateUserFromHr(CreatePosUserFromHrCommand request, CancellationToken cancellationToken)
+    {
+        if (request.HrEmployeeId == Guid.Empty)
+            return Problem(title: "Invalid request.", detail: PosUserRules.HrEmployeeRequired, statusCode: StatusCodes.Status400BadRequest);
+        var created = await sender.Send(request with { By = By }, cancellationToken);
+        return Created($"/api/pos/users/{created.Id}", created);
+    }
+
+    [Authorize(Policy = Permissions.UsersManage)]
     [HttpPut("users/{id:guid}")]
     public Task<PosUserDto> SaveUser(Guid id, SavePosUserCommand request, CancellationToken cancellationToken) =>
         sender.Send(request with { Id = id, By = By }, cancellationToken);

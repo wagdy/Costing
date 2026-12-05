@@ -123,14 +123,22 @@ public enum PosUserRole
 public sealed class PosUser : AggregateRoot
 {
     public const int MaxNameLength = 200;
+    public const int MaxCodeLength = 50;
+    public const int MaxDepartmentLength = 100;
 
     private PosUser() { }
 
-    public PosUser(Guid id, string name, PosUserRole role, IEnumerable<string>? permissions, decimal? maxDiscountPercent, string pinHash, string by)
+    public PosUser(Guid id, string name, PosUserRole role, IEnumerable<string>? permissions, decimal? maxDiscountPercent, string pinHash, string by,
+        Guid? hrEmployeeId = null, string? employeeCode = null, string? department = null)
     {
+        if (hrEmployeeId == Guid.Empty)
+            throw new DomainException("Choose an employee from HR. · اختر موظفاً من شؤون العاملين.");
         Id = id;
         CreatedAtUtc = DateTime.UtcNow;
         IsActive = true;
+        HrEmployeeId = hrEmployeeId;
+        EmployeeCode = Short(employeeCode, MaxCodeLength);
+        Department = Short(department, MaxDepartmentLength);
         Change(name, role, permissions, maxDiscountPercent, true, by);
         SetPin(pinHash, by);
     }
@@ -145,6 +153,12 @@ public sealed class PosUser : AggregateRoot
     public string PinHash { get; private set; } = string.Empty;
     public DateTime PinSetAtUtc { get; private set; }
     public bool IsActive { get; private set; }
+
+    // The HR employee this POS account belongs to (null only for legacy accounts created before HR linking).
+    public Guid? HrEmployeeId { get; private set; }
+    public string? EmployeeCode { get; private set; }
+    public string? Department { get; private set; }
+
     public DateTime CreatedAtUtc { get; private set; }
     public DateTime UpdatedAtUtc { get; private set; }
     public string UpdatedBy { get; private set; } = string.Empty;
@@ -162,9 +176,20 @@ public sealed class PosUser : AggregateRoot
             throw new DomainException("The most they may discount is 0% to 100%. · حد الخصم من 0 إلى 100.");
         Name = tidy;
         Role = role;
-        Permissions = role == PosUserRole.Manager || permissions is null ? null : PosPermissions.Granted(permissions);
+        Permissions = PosPermissions.Store(role, permissions);
         MaxDiscountPercent = maxDiscountPercent is { } limit ? Math.Round(limit, 2, MidpointRounding.AwayFromZero) : null;
         IsActive = isActive;
+        UpdatedAtUtc = DateTime.UtcNow;
+        UpdatedBy = by;
+    }
+
+    public void LinkHr(Guid hrEmployeeId, string? employeeCode, string? department, string by)
+    {
+        if (hrEmployeeId == Guid.Empty)
+            throw new DomainException("Choose an employee from HR. · اختر موظفاً من شؤون العاملين.");
+        HrEmployeeId = hrEmployeeId;
+        EmployeeCode = Short(employeeCode, MaxCodeLength);
+        Department = Short(department, MaxDepartmentLength);
         UpdatedAtUtc = DateTime.UtcNow;
         UpdatedBy = by;
     }
@@ -178,21 +203,94 @@ public sealed class PosUser : AggregateRoot
         UpdatedAtUtc = PinSetAtUtc;
         UpdatedBy = by;
     }
+
+    private static string? Short(string? value, int max) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim() is { } v && v.Length > max ? v[..max] : value.Trim();
 }
+
+public sealed record PosPermissionItem(string Key, string LabelEn, string LabelAr, string? HintEn = null, string? HintAr = null);
+
+public sealed record PosPermissionGroup(string Key, string Icon, string TitleEn, string TitleAr, IReadOnlyList<PosPermissionItem> Items);
 
 // The POS's own permission keys (its Permissions.Granted), as a manager grants them there: the pages
 // of its Service, Shift and Setup menus, its staff and settings, and the sensitive actions. Kept the
 // same here, so a set made in Costing means on the POS what it says.
 public static class PosPermissions
 {
-    public static readonly IReadOnlyList<string> All =
+    public static readonly IReadOnlyList<PosPermissionGroup> Groups =
+    [
+        new("service", "point_of_sale", "Service", "الخدمة",
+        [
+            new("service.terminal", "Terminal", "نقطة البيع"),
+            new("service.floor", "Floor plan", "الصالة"),
+            new("service.online", "Online orders", "الطلبات أونلاين"),
+            new("service.checks", "Checks & receipts", "الشيكات"),
+            new("service.kitchen", "Kitchen screen", "شاشة المطبخ"),
+            new("service.captain", "Captain", "الكابتن"),
+        ]),
+        new("shift", "schedule", "Shift", "الوردية",
+        [
+            new("shift.current", "Current shift & Z report", "الوردية الحالية وتقرير Z"),
+            new("shift.open-close", "Open & close the shift", "فتح وإغلاق الوردية"),
+            new("shift.paid-out", "Paid outs & invoices", "الصرف والفواتير"),
+            new("shift.past", "Past shifts", "الورديات السابقة"),
+        ]),
+        new("setup", "tune", "Setup", "الإعداد",
+        [
+            new("setup.menu", "Menu", "المنيو"),
+            new("setup.tables", "Tables", "الترابيزات"),
+            new("setup.printers", "Printers", "الطابعات"),
+            new("setup.pos-settings", "POS settings", "إعدادات البيع"),
+            new("setup.void-reasons", "Void reasons", "أسباب الإلغاء"),
+            new("setup.quick-notes", "Quick kitchen notes", "ملاحظات المطبخ"),
+            new("setup.integrations", "Integrations", "الربط"),
+        ]),
+        new("staff", "badge", "Staff & company", "الموظفون والشركة",
+        [
+            new("users.manage", "Staff & PINs", "الموظفون والأرقام السرية", "Never a manager's account", "لا يشمل حسابات المديرين"),
+            new("settings.manage", "Company settings", "إعدادات الشركة"),
+        ]),
+        new("actions", "shield", "Sensitive actions", "إجراءات حساسة",
+        [
+            new("action.settle", "Take payment", "تحصيل الحساب", "Pay, split, print bills", "الدفع والفصل وطباعة الشيك"),
+            new("action.void", "Void", "إلغاء", "Without it, a manager's PIN", "بدونها يلزم رقم المدير"),
+            new("action.discount", "Discounts", "الخصومات", "Without it, a manager's PIN", "بدونها يلزم رقم المدير"),
+            new("orders.authorize", "Approve without a manager PIN", "الموافقة بدون رقم المدير",
+                "Voids after the kitchen, discounts past the limit", "الإلغاء بعد المطبخ والخصم فوق الحد"),
+            new("reports.view", "Reports", "التقارير"),
+        ]),
+    ];
+
+    public static readonly IReadOnlyList<string> All = Groups.SelectMany(g => g.Items).Select(i => i.Key).ToArray();
+
+    private static readonly IReadOnlyList<string> CashierDefaults =
     [
         "service.terminal", "service.floor", "service.online", "service.checks", "service.kitchen", "service.captain",
         "shift.current", "shift.open-close", "shift.paid-out", "shift.past",
-        "setup.menu", "setup.tables", "setup.printers", "setup.pos-settings", "setup.void-reasons", "setup.quick-notes", "setup.integrations",
-        "users.manage", "settings.manage",
-        "action.settle", "action.void", "action.discount", "orders.authorize", "reports.view",
+        "action.settle", "action.void", "action.discount",
     ];
+
+    private static readonly IReadOnlyList<string> CaptainDefaults =
+    [
+        "service.terminal", "service.floor", "service.online", "service.captain",
+        "action.void",
+    ];
+
+    private static readonly IReadOnlyList<string> KitchenDefaults =
+    [
+        "service.kitchen",
+    ];
+
+    public static readonly IReadOnlyDictionary<PosUserRole, IReadOnlyList<string>> RoleDefaults = new Dictionary<PosUserRole, IReadOnlyList<string>>
+    {
+        [PosUserRole.Manager] = All,
+        [PosUserRole.Cashier] = CashierDefaults,
+        [PosUserRole.Captain] = CaptainDefaults,
+        [PosUserRole.Kitchen] = KitchenDefaults,
+    };
+
+    public static IReadOnlyList<string> DefaultFor(PosUserRole role) =>
+        RoleDefaults.TryGetValue(role, out var defaults) ? defaults : [];
 
     // Those named that are the POS's, each once, in its order; any other refused.
     public static string[] Granted(IEnumerable<string> names)
@@ -202,6 +300,20 @@ public static class PosPermissions
             throw new DomainException($"\"{unknown}\" is not one of the POS's permissions. · صلاحية غير معروفة.");
         return All.Where(chosen.Contains).ToArray();
     }
+
+    // Stored as null for a manager or when the chosen set matches the role's defaults verbatim;
+    // otherwise the exact ordered array of granted keys.
+    public static string[]? Store(PosUserRole role, IEnumerable<string>? permissions)
+    {
+        if (role == PosUserRole.Manager || permissions is null)
+            return null;
+        var granted = Granted(permissions);
+        var defaults = DefaultFor(role);
+        return granted.Length == defaults.Count && granted.SequenceEqual(defaults, StringComparer.Ordinal) ? null : granted;
+    }
+
+    public static IReadOnlyList<string> Effective(PosUserRole role, IEnumerable<string>? permissions) =>
+        role == PosUserRole.Manager || permissions is null ? DefaultFor(role) : Granted(permissions);
 }
 
 // A POS PIN as a salted hash, never as typed: PBKDF2 with SHA-256, so the POS can check a PIN typed at

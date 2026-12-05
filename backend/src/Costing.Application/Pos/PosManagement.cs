@@ -4,7 +4,9 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using MediatR;
 using Costing.Application.Common;
+using Costing.Application.Integrations;
 using Costing.Domain.Common;
+using Costing.Domain.Integrations;
 using Costing.Domain.Menu;
 using Costing.Domain.Pos;
 
@@ -115,14 +117,36 @@ internal sealed record PosMenuNames(IReadOnlyDictionary<int, MenuCategory> Categ
 // HasPin: always, once saved; the PIN itself is never sent back.
 public sealed record PosUserDto(
     Guid Id, string Name, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, bool IsActive, bool HasPin,
-    DateTime PinSetAtUtc, DateTime UpdatedAtUtc, string UpdatedBy);
+    DateTime PinSetAtUtc, DateTime UpdatedAtUtc, string UpdatedBy,
+    Guid? HrEmployeeId = null, string? EmployeeCode = null, string? Department = null);
+
+public sealed record PosHrEmployeeDto(
+    Guid HrEmployeeId, string Name, string? Code, string? Department, string? Branch, bool HasPosAccount, string? PosUserName);
+
+public sealed record PosHrEmployeesDto(
+    IReadOnlyList<PosHrEmployeeDto> Employees, string Source, string? Message, DateTime? SyncedAtUtc);
+
+public sealed record PosPermissionSchemaDto(
+    IReadOnlyList<PosPermissionGroup> Groups,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> RoleDefaults);
 
 public sealed record GetPosUsersQuery : IRequest<IReadOnlyList<PosUserDto>>;
+
+public sealed record GetPosHrEmployeesQuery(bool Refresh = false) : IRequest<PosHrEmployeesDto>;
+
+public sealed record GetPosPermissionSchemaQuery : IRequest<PosPermissionSchemaDto>;
+
+// HR-backed creation (POST /api/pos/users): picks an active employee from HR, prevents duplicates,
+// and persists their HR identity, granular permissions, discount limit and salted PIN hash.
+public sealed record CreatePosUserFromHrCommand(
+    Guid HrEmployeeId, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, bool IsActive, string? Pin, string By = "")
+    : IRequest<PosUserDto>, IRetryOnConflict;
 
 // Added (an id not saved yet: a PIN needed) or changed (a PIN given resets it). Permissions: null for
 // the role's own. Never the last active manager made something else or deactivated.
 public sealed record SavePosUserCommand(
-    Guid Id, string Name, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, bool IsActive, string? Pin, string By = "")
+    Guid Id, string Name, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, bool IsActive, string? Pin, string By = "",
+    Guid? HrEmployeeId = null, string? EmployeeCode = null, string? Department = null)
     : IRequest<PosUserDto>, IRetryOnConflict;
 
 public static class PosUserRules
@@ -131,6 +155,18 @@ public static class PosUserRules
         "This is the only active POS manager: make someone else a manager first. · هذا آخر مدير نشط لنقطة البيع: عيّن مديرًا آخر أولاً.";
 
     public const string PinTaken = "Another member of staff has this PIN: choose another. · الرقم السري مستخدم لموظف آخر.";
+
+    public const string HrEmployeeRequired =
+        "Choose an employee from HR. · اختر موظفاً من شؤون العاملين.";
+
+    public const string HrEmployeeNotFound =
+        "That employee is not on HR's list of active staff. · الموظف غير موجود في قائمة الموظفين النشطين بشؤون العاملين.";
+
+    public const string HrEmployeeAlreadyHasAccount =
+        "This HR employee already has a POS account. · هذا الموظف لديه حساب نقطة بيع بالفعل.";
+
+    public const string HrNotLinked =
+        "Switch HR on (Settings → HR Integration) to add staff from it. · فعّل الربط مع الموارد البشرية من الإعدادات لإضافة الموظفين.";
 }
 
 internal sealed class GetPosUsersHandler(IPosUserRepository users) : IRequestHandler<GetPosUsersQuery, IReadOnlyList<PosUserDto>>
@@ -139,7 +175,128 @@ internal sealed class GetPosUsersHandler(IPosUserRepository users) : IRequestHan
         (await users.GetAllAsync(cancellationToken)).Select(Dto).ToList();
 
     public static PosUserDto Dto(PosUser u) =>
-        new(u.Id, u.Name, u.Role, u.Permissions, u.MaxDiscountPercent, u.IsActive, u.PinHash.Length > 0, u.PinSetAtUtc, u.UpdatedAtUtc, u.UpdatedBy);
+        new(u.Id, u.Name, u.Role, u.Permissions, u.MaxDiscountPercent, u.IsActive, u.PinHash.Length > 0, u.PinSetAtUtc, u.UpdatedAtUtc, u.UpdatedBy,
+            u.HrEmployeeId, u.EmployeeCode, u.Department);
+}
+
+internal sealed class GetPosPermissionSchemaHandler : IRequestHandler<GetPosPermissionSchemaQuery, PosPermissionSchemaDto>
+{
+    private static readonly PosPermissionSchemaDto Schema = new(
+        PosPermissions.Groups,
+        PosPermissions.RoleDefaults.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value, StringComparer.Ordinal));
+
+    public Task<PosPermissionSchemaDto> Handle(GetPosPermissionSchemaQuery request, CancellationToken cancellationToken) =>
+        Task.FromResult(Schema);
+}
+
+internal static class PosHrDirectory
+{
+    public static async Task<(IReadOnlyList<HrEmployeeRecord> Active, string Source, string? Message, DateTime? SyncedAtUtc)> LoadAsync(
+        IHrLinkStore links, IHrKeyProtector protector, IHrGateway gateway, ISyncedEmployeeRepository synced, CancellationToken cancellationToken)
+    {
+        var link = await links.GetAsync(cancellationToken);
+        if (!link.IsReady)
+            return ([], "NotLinked", PosUserRules.HrNotLinked, link.EmployeesSyncedAtUtc);
+
+        string? failure = null;
+        if (link.BaseUrl is { } url && link.HrKeyProtected is { } protectedKey && protector.Unprotect(protectedKey) is { } key)
+        {
+            try
+            {
+                var live = await gateway.EmployeesAsync(url, key, cancellationToken);
+                var active = live
+                    .Where(e => e.IsActive && e.EmployeeId != Guid.Empty && !string.IsNullOrWhiteSpace(e.FullName))
+                    .DistinctBy(e => e.EmployeeId)
+                    .OrderBy(e => e.FullName, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                return (active, "Live", null, DateTime.UtcNow);
+            }
+            catch (Exception ex) when (ex is HrRefusedException or HrUnavailableException)
+            {
+                failure = ex.Message;
+            }
+        }
+        else
+        {
+            failure = "HR's key could not be read back: paste it again in Settings → HR Integration. · أعد لصق مفتاح الموارد البشرية.";
+        }
+
+        var cached = (await synced.GetAllAsync(cancellationToken))
+            .Where(e => e.IsActive && e.HrEmployeeId != Guid.Empty)
+            .OrderBy(e => e.FullName, StringComparer.OrdinalIgnoreCase)
+            .Select(e => new HrEmployeeRecord(e.HrEmployeeId, e.Code, e.FullName, e.Department, e.Branch, e.IsActive))
+            .ToList();
+        if (cached.Count > 0)
+            return (cached, "Cached", $"Showing the last synced HR list because HR could not be reached ({failure}). · عرض آخر قائمة محفوظة لتعذر الاتصال بشؤون العاملين.", link.EmployeesSyncedAtUtc);
+        return ([], "Unreachable", $"HR's employees could not be loaded: {failure} · تعذر تحميل الموظفين من شؤون العاملين.", link.EmployeesSyncedAtUtc);
+    }
+}
+
+internal sealed class GetPosHrEmployeesHandler(
+    IHrLinkStore links, IHrKeyProtector protector, IHrGateway gateway, ISyncedEmployeeRepository synced, IPosUserRepository users)
+    : IRequestHandler<GetPosHrEmployeesQuery, PosHrEmployeesDto>
+{
+    public async Task<PosHrEmployeesDto> Handle(GetPosHrEmployeesQuery request, CancellationToken cancellationToken)
+    {
+        var (active, source, message, syncedAtUtc) = await PosHrDirectory.LoadAsync(links, protector, gateway, synced, cancellationToken);
+        var existingByHr = (await users.GetAllAsync(cancellationToken))
+            .Where(u => u.HrEmployeeId is not null)
+            .GroupBy(u => u.HrEmployeeId!.Value)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var rows = active.Select(e =>
+        {
+            var linked = existingByHr.TryGetValue(e.EmployeeId, out var u);
+            return new PosHrEmployeeDto(e.EmployeeId, e.FullName.Trim(), e.Code, e.Department, e.Branch, linked, linked ? u!.Name : null);
+        }).ToList();
+
+        return new PosHrEmployeesDto(rows, source, message, syncedAtUtc);
+    }
+}
+
+internal sealed class CreatePosUserFromHrHandler(
+    IHrLinkStore links, IHrKeyProtector protector, IHrGateway gateway, ISyncedEmployeeRepository synced, IPosUserRepository users, IUnitOfWork unitOfWork)
+    : IRequestHandler<CreatePosUserFromHrCommand, PosUserDto>
+{
+    public async Task<PosUserDto> Handle(CreatePosUserFromHrCommand request, CancellationToken cancellationToken)
+    {
+        if (request.HrEmployeeId == Guid.Empty)
+            throw new DomainException(PosUserRules.HrEmployeeRequired);
+
+        var all = await users.GetAllAsync(cancellationToken);
+        if (all.Any(u => u.HrEmployeeId == request.HrEmployeeId))
+            throw new ConflictException(PosUserRules.HrEmployeeAlreadyHasAccount);
+
+        var (active, _, _, _) = await PosHrDirectory.LoadAsync(links, protector, gateway, synced, cancellationToken);
+        var employee = active.FirstOrDefault(e => e.EmployeeId == request.HrEmployeeId);
+        if (employee is null)
+        {
+            var cached = (await synced.GetAllAsync(cancellationToken))
+                .FirstOrDefault(e => e.IsActive && e.HrEmployeeId == request.HrEmployeeId);
+            if (cached is not null)
+                employee = new HrEmployeeRecord(cached.HrEmployeeId, cached.Code, cached.FullName, cached.Department, cached.Branch, cached.IsActive);
+        }
+        if (employee is null)
+            throw new DomainException(PosUserRules.HrEmployeeNotFound);
+
+        if (string.IsNullOrWhiteSpace(request.Pin))
+            throw new DomainException("Give them a PIN: four digits. · الرقم السري 4 أرقام.");
+
+        var pin = PosPinHash.Check(request.Pin);
+        if (all.Any(u => u.IsActive && PosPinHash.Verify(pin, u.PinHash)))
+            throw new DomainException(PosUserRules.PinTaken);
+        var pinHash = PosPinHash.Hash(pin);
+
+        var user = new PosUser(
+            Guid.NewGuid(), employee.FullName, request.Role, request.Permissions, request.MaxDiscountPercent, pinHash, request.By,
+            employee.EmployeeId, employee.Code, employee.Department);
+        if (!request.IsActive)
+            user.Change(employee.FullName, request.Role, request.Permissions, request.MaxDiscountPercent, false, request.By);
+
+        users.Add(user);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        return GetPosUsersHandler.Dto(user);
+    }
 }
 
 internal sealed class SavePosUserHandler(IPosUserRepository users, IUnitOfWork unitOfWork) : IRequestHandler<SavePosUserCommand, PosUserDto>
@@ -148,6 +305,14 @@ internal sealed class SavePosUserHandler(IPosUserRepository users, IUnitOfWork u
     {
         var all = await users.GetAllAsync(cancellationToken);
         var user = all.SingleOrDefault(u => u.Id == request.Id);
+
+        if (request.HrEmployeeId is { } requestedHrId)
+        {
+            if (requestedHrId == Guid.Empty)
+                throw new DomainException(PosUserRules.HrEmployeeRequired);
+            if (all.Any(u => u.Id != request.Id && u.HrEmployeeId == requestedHrId))
+                throw new ConflictException(PosUserRules.HrEmployeeAlreadyHasAccount);
+        }
 
         // A PIN finds who it is at the terminal: never two active members of staff with the same one.
         string? pinHash = null;
@@ -163,7 +328,8 @@ internal sealed class SavePosUserHandler(IPosUserRepository users, IUnitOfWork u
         {
             if (pinHash is null)
                 throw new DomainException("Give them a PIN: four digits. · الرقم السري 4 أرقام.");
-            user = new PosUser(request.Id, request.Name, request.Role, request.Permissions, request.MaxDiscountPercent, pinHash, request.By);
+            user = new PosUser(request.Id, request.Name, request.Role, request.Permissions, request.MaxDiscountPercent, pinHash, request.By,
+                request.HrEmployeeId, request.EmployeeCode, request.Department);
             if (!request.IsActive)
                 user.Change(request.Name, request.Role, request.Permissions, request.MaxDiscountPercent, false, request.By);
             users.Add(user);
@@ -176,7 +342,10 @@ internal sealed class SavePosUserHandler(IPosUserRepository users, IUnitOfWork u
             // Made active again with a PIN someone else has since taken.
             if (!user.IsActive && request.IsActive && pinHash is null && all.Any(u => u.Id != user.Id && u.IsActive && u.PinHash == user.PinHash))
                 throw new DomainException(PosUserRules.PinTaken);
-            user.Change(request.Name, request.Role, request.Permissions, request.MaxDiscountPercent, request.IsActive, request.By);
+            var effectiveName = user.HrEmployeeId is not null && string.IsNullOrWhiteSpace(request.Name) ? user.Name : request.Name;
+            user.Change(effectiveName, request.Role, request.Permissions, request.MaxDiscountPercent, request.IsActive, request.By);
+            if (request.HrEmployeeId is { } hrId && user.HrEmployeeId is null)
+                user.LinkHr(hrId, request.EmployeeCode, request.Department, request.By);
             if (pinHash is not null)
                 user.SetPin(pinHash, request.By);
         }
@@ -255,7 +424,8 @@ public sealed record PosConfigDiscountDto(
 // A member of staff as the POS keeps them: the PIN as its salted hash (PosPinHash), never as typed;
 // inactive ones too, so the POS signs them out.
 public sealed record PosConfigUserDto(
-    Guid Id, string Name, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, string PinHash, bool IsActive);
+    Guid Id, string Name, PosUserRole Role, IReadOnlyList<string>? Permissions, decimal? MaxDiscountPercent, string PinHash, bool IsActive,
+    Guid? HrEmployeeId = null);
 
 // Version: what the rest says, as a hash (the ETag): unchanged, the POS has it already.
 // ManagesUsers / ManagesDiscounts: Costing keeps them (any saved here): the POS's own screens say so.
@@ -278,7 +448,7 @@ internal sealed class GetPosConfigHandler(IPosDiscountRuleRepository rules, IPos
             r.Id, r.Code, r.NameEn, r.NameAr, r.Type, r.Value, r.Scope, r.CategoryIds.Select(id => $"C{id}").ToList(),
             r.CategoryIds.Select(id => categories.TryGetValue(id, out var c) ? c.Name : null).OfType<string>().ToList(), r.ItemIds, r.RequiresManagerPin,
             r.VatOnOriginalPrice, r.SortOrder)).ToList();
-        var staff = allUsers.Select(u => new PosConfigUserDto(u.Id, u.Name, u.Role, u.Permissions, u.MaxDiscountPercent, u.PinHash, u.IsActive)).ToList();
+        var staff = allUsers.Select(u => new PosConfigUserDto(u.Id, u.Name, u.Role, u.Permissions, u.MaxDiscountPercent, u.PinHash, u.IsActive, u.HrEmployeeId)).ToList();
         var (managesUsers, managesDiscounts) = (allUsers.Count > 0, allRules.Count > 0);
         var version = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(new { managesUsers, managesDiscounts, discounts, staff }, Json))))[..16];

@@ -9,7 +9,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
-import { PosAdminApi, PosUser, posUserRoles } from '../../core/costing/pos-admin';
+import { PosAdminApi, PosUser, posPermissionKeys, posRoleDefaults, posUserRoles } from '../../core/costing/pos-admin';
 import { errorMessage } from '../../core/http/error-message';
 import { bindViewState, strParam } from '../../core/navigation/view-state';
 import { NotifyService } from '../../core/ui/notify.service';
@@ -25,10 +25,12 @@ import { showPosUserDialog } from './pos-user-dialog';
   imports: [DatePipe, MatButtonModule, MatIconModule, MatProgressBarModule, MatSlideToggleModule, MatTooltipModule, SearchField],
   template: `
     <div class="toolbar smart">
-      <app-search-field [(value)]="search" placeholder="Name or role · الاسم أو الدور" />
+      <app-search-field [(value)]="search" placeholder="Name, code, department, or role · الاسم أو الكود أو الدور" />
       <span class="spacer"></span>
       @if (canManage()) {
-        <button mat-flat-button class="new" (click)="edit(null)"><mat-icon>person_add</mat-icon> New POS user · مستخدم جديد</button>
+        <button mat-flat-button class="new" (click)="edit(null)">
+          <mat-icon>person_add</mat-icon> Add employee from HR · إضافة موظف من شؤون العاملين
+        </button>
       }
     </div>
     <p class="muted small">Once there is one here, the POS's own Staff screen says they are managed in Costing. · يُدار من التكاليف.</p>
@@ -54,9 +56,19 @@ import { showPosUserDialog } from './pos-user-dialog';
           <tbody>
             @for (u of shown(); track u.id) {
               <tr [class.off]="!u.isActive">
-                <td><strong>{{ u.name }}</strong></td>
+                <td>
+                  <div class="name-cell">
+                    <strong>{{ u.name }}</strong>
+                    @if (u.hrEmployeeId) {
+                      <span class="hr-badge">HR · شؤون العاملين</span>
+                    }
+                  </div>
+                  @if (u.employeeCode || u.department) {
+                    <div class="muted small">{{ joinMeta(u.employeeCode, u.department) }}</div>
+                  }
+                </td>
                 <td>{{ roleOf(u).en }} <span class="ar">{{ roleOf(u).ar }}</span></td>
-                <td>{{ u.permissions === null ? "Their role's · صلاحيات الدور" : u.permissions.length + ' chosen · مختارة' }}</td>
+                <td>{{ permissionsLabel(u) }}</td>
                 <td class="num">{{ u.maxDiscountPercent === null ? 'POS limit · حد نقطة البيع' : u.maxDiscountPercent + '%' }}</td>
                 <td class="muted small">{{ u.hasPin ? 'Set ' + (u.pinSetAtUtc | date: 'd MMM y') : '—' }}</td>
                 <td>
@@ -65,7 +77,8 @@ import { showPosUserDialog } from './pos-user-dialog';
                 </td>
                 <td class="num actions">
                   @if (canManage()) {
-                    <button mat-icon-button (click)="edit(u)" matTooltip="Edit" [attr.aria-label]="'Edit ' + u.name"><mat-icon>edit</mat-icon></button>
+                    <button mat-icon-button (click)="edit(u, true)" matTooltip="Permissions · الصلاحيات" [attr.aria-label]="'Permissions ' + u.name"><mat-icon>tune</mat-icon></button>
+                    <button mat-icon-button (click)="edit(u)" matTooltip="Edit · تعديل" [attr.aria-label]="'Edit ' + u.name"><mat-icon>edit</mat-icon></button>
                   }
                 </td>
               </tr>
@@ -80,6 +93,8 @@ import { showPosUserDialog } from './pos-user-dialog';
   styleUrl: './costing.scss',
   styles: `
     tr.off td { color: var(--mat-sys-on-surface-variant); }
+    .name-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .hr-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; background: var(--mat-sys-secondary-container); color: var(--mat-sys-on-secondary-container); font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
     .actions { white-space: nowrap; }
     .small { font-size: 0.85em; }
     .spacer { flex: 1; }
@@ -98,7 +113,9 @@ export class PosUsersPage {
   protected readonly search = signal('');
   // A PIN and what someone may do on the POS: whoever keeps the users.
   protected readonly canManage = computed(() => this.auth.can(Permissions.UsersManage));
-  protected readonly shown = computed(() => this.users().filter((u) => smartMatch(this.search(), u.name, this.roleOf(u).en, this.roleOf(u).ar)));
+  protected readonly shown = computed(() =>
+    this.users().filter((u) => smartMatch(this.search(), u.name, u.employeeCode ?? '', u.department ?? '', this.roleOf(u).en, this.roleOf(u).ar)),
+  );
   private readonly activeManagers = computed(() => this.users().filter((u) => u.isActive && u.role === 'Manager').length);
 
   constructor() {
@@ -109,16 +126,29 @@ export class PosUsersPage {
     void this.load();
   }
 
+  protected joinMeta(...parts: (string | null | undefined)[]): string {
+    return parts.filter((p): p is string => !!p).join(' · ');
+  }
+
   protected roleOf(user: PosUser): { en: string; ar: string } {
     return posUserRoles.find((r) => r.value === user.role) ?? { en: user.role, ar: '' };
+  }
+
+  protected permissionsLabel(user: PosUser): string {
+    const total = posPermissionKeys.length;
+    if (user.permissions === null) {
+      const count = posRoleDefaults[user.role]?.length ?? total;
+      return `Role defaults (${count}/${total}) · صلاحيات الدور`;
+    }
+    return `${user.permissions.length}/${total} custom · صلاحية مخصصة`;
   }
 
   protected isLastManager(user: PosUser): boolean {
     return user.isActive && user.role === 'Manager' && this.activeManagers() === 1;
   }
 
-  protected async edit(user: PosUser | null): Promise<void> {
-    const saved = await showPosUserDialog(this.dialog, { user, lastManager: !!user && this.isLastManager(user) });
+  protected async edit(user: PosUser | null, focusPermissions = false): Promise<void> {
+    const saved = await showPosUserDialog(this.dialog, { user, lastManager: !!user && this.isLastManager(user), focusPermissions });
     if (saved) {
       this.notify.info(`${saved.name} saved: the POS takes it at its next sync. · تم الحفظ.`);
       await this.load();
@@ -129,7 +159,14 @@ export class PosUsersPage {
     this.busy.set(user.id);
     try {
       const saved = await firstValueFrom(this.api.saveUser(user.id, {
-        name: user.name, role: user.role, permissions: user.permissions, maxDiscountPercent: user.maxDiscountPercent, isActive,
+        name: user.name,
+        role: user.role,
+        permissions: user.permissions,
+        maxDiscountPercent: user.maxDiscountPercent,
+        isActive,
+        hrEmployeeId: user.hrEmployeeId ?? null,
+        employeeCode: user.employeeCode ?? null,
+        department: user.department ?? null,
       }));
       this.users.update((all) => all.map((u) => (u.id === saved.id ? saved : u)));
     } catch (error) {

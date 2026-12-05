@@ -5,7 +5,7 @@ import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dial
 import { of, throwError } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import { Permissions } from '../../core/auth/permissions';
-import { PosAdminApi, PosDiscountRule, PosUser, PosVisibilityCategory } from '../../core/costing/pos-admin';
+import { PosAdminApi, PosDiscountRule, PosHrEmployeesResponse, PosUser, PosVisibilityCategory, posPermissionGroups, posRoleDefaults } from '../../core/costing/pos-admin';
 import { NotifyService } from '../../core/ui/notify.service';
 import { PosDiscountDialog, PosDiscountDialogData } from './pos-discount-dialog';
 import { PosDiscountsPage } from './pos-discounts-page';
@@ -39,14 +39,24 @@ function rule(overrides: Partial<PosDiscountRule>): PosDiscountRule {
 function user(overrides: Partial<PosUser>): PosUser {
   return {
     id: 'omar', name: 'Omar', role: 'Manager', permissions: null, maxDiscountPercent: null, isActive: true, hasPin: true, pinSetAtUtc: '2026-12-01T10:00:00Z',
-    updatedAtUtc: '2026-12-01T10:00:00Z', updatedBy: 'Boss', ...overrides,
+    updatedAtUtc: '2026-12-01T10:00:00Z', updatedBy: 'Boss', hrEmployeeId: null, employeeCode: null, department: null, ...overrides,
   };
 }
 
+const hrList: PosHrEmployeesResponse = {
+  source: 'Live',
+  message: null,
+  syncedAtUtc: '2026-12-05T10:00:00Z',
+  employees: [
+    { hrEmployeeId: 'hr-1', name: 'Mona Adel', code: 'EMP-17', department: 'Front of House', branch: 'Main', hasPosAccount: false, posUserName: null },
+    { hrEmployeeId: 'hr-2', name: 'Sara Nabil', code: 'EMP-22', department: 'Cashier', branch: 'Main', hasPosAccount: true, posUserName: 'Sara' },
+  ],
+};
+
 describe('POS in Costing (نقطة البيع)', () => {
   const api = {
-    discounts: vi.fn(), saveDiscount: vi.fn(), deleteDiscount: vi.fn(), users: vi.fn(), saveUser: vi.fn(), menuVisibility: vi.fn(), showCategory: vi.fn(),
-    showItem: vi.fn(),
+    discounts: vi.fn(), saveDiscount: vi.fn(), deleteDiscount: vi.fn(), users: vi.fn(), hrEmployees: vi.fn(), permissionSchema: vi.fn(),
+    createUserFromHr: vi.fn(), saveUser: vi.fn(), menuVisibility: vi.fn(), showCategory: vi.fn(), showItem: vi.fn(),
   };
   const close = vi.fn();
   const notify = { info: vi.fn(), error: vi.fn() };
@@ -56,7 +66,15 @@ describe('POS in Costing (نقطة البيع)', () => {
     Object.values(api).forEach((f) => f.mockReset());
     api.discounts.mockReturnValue(of([rule({}), promo]));
     api.menuVisibility.mockReturnValue(of(menu));
-    api.users.mockReturnValue(of([user({}), user({ id: 'sara', name: 'Sara', role: 'Cashier', permissions: ['service.terminal', 'action.discount'], maxDiscountPercent: 10 })]));
+    api.users.mockReturnValue(of([
+      user({}),
+      user({
+        id: 'sara', name: 'Sara', role: 'Cashier', permissions: ['service.terminal', 'action.discount'], maxDiscountPercent: 10,
+        hrEmployeeId: 'hr-2', employeeCode: 'EMP-22', department: 'Cashier',
+      }),
+    ]));
+    api.hrEmployees.mockReturnValue(of(hrList));
+    api.permissionSchema.mockReturnValue(of({ groups: posPermissionGroups, roleDefaults: posRoleDefaults }));
     close.mockReset();
     notify.info.mockReset();
     notify.error.mockReset();
@@ -140,44 +158,111 @@ describe('POS in Costing (نقطة البيع)', () => {
     expect(api.saveDiscount.mock.lastCall![1]).toMatchObject({ type: 'FixedAmount', value: 5, scope: 'Items', itemIds: [71], categoryIds: [] });
   });
 
-  it('lists the POS users, never the last active manager deactivated, and sets a PIN only to set it', async () => {
+  it('lists the POS users with HR badges, protects the last active manager, and preserves HR metadata on toggle', async () => {
     api.saveUser.mockImplementation((id: string, input: object) => of({ ...user({}), ...input, id }));
-    const { el } = await render(PosUsersPage);
+    const { el, page } = await render(PosUsersPage);
     const rows = [...el.querySelectorAll('table.users tbody tr')];
     expect(rows.map((r) => [...r.querySelectorAll('td')].slice(0, 4).map(text))).toEqual([
-      ['Omar', 'Manager مدير', "Their role's · صلاحيات الدور", 'POS limit · حد نقطة البيع'],
-      ['Sara', 'Cashier كاشير', '2 chosen · مختارة', '10%'],
+      ['Omar', 'Manager مدير', 'Role defaults (24/24) · صلاحيات الدور', 'POS limit · حد نقطة البيع'],
+      ['SaraHR · شؤون العاملينEMP-22 · Cashier', 'Cashier كاشير', '2/24 custom · صلاحية مخصصة', '10%'],
     ]);
     const toggles = [...el.querySelectorAll('mat-slide-toggle button[role="switch"]')] as HTMLButtonElement[];
     expect(toggles.map((t) => t.disabled)).toEqual([true, false]);
 
-    // A new cashier: a PIN needed, four digits; permissions of their own as ticked.
-    TestBed.resetTestingModule();
-    const dialog = await render(PosUserDialog, undefined, { user: null, lastManager: false } satisfies PosUserDialogData);
-    dialog.page['name'].set('Mona');
-    await dialog.page['save']();
-    expect(dialog.page['problem']()).toBe('A PIN is four digits. · الرقم السري 4 أرقام.');
-    dialog.page['pin'].set('2468');
-    dialog.page['custom'].set(true);
-    dialog.page['toggle']('action.discount');
-    dialog.page['toggle']('service.terminal');
-    dialog.page['maxDiscount'].set(15);
-    await dialog.page['save']();
-    expect(api.saveUser).toHaveBeenCalledWith(expect.any(String), {
-      name: 'Mona', role: 'Cashier', permissions: ['service.terminal', 'action.discount'], maxDiscountPercent: 15, isActive: true, pin: '2468',
-    });
+    await page['setActive'](page['users']()[1], false);
+    expect(api.saveUser).toHaveBeenCalledWith('sara', expect.objectContaining({
+      name: 'Sara', isActive: false, hrEmployeeId: 'hr-2', employeeCode: 'EMP-22', department: 'Cashier',
+    }));
+  });
 
-    // Changed with the PIN left blank: the one they have stays; the server's refusal said in place.
-    TestBed.resetTestingModule();
+  it('runs the 3-step HR wizard: disables already-linked HR rows, preselects role defaults, toggles section All, and saves', async () => {
+    api.createUserFromHr.mockImplementation((input: object) => of(user({ id: 'new-1', name: 'Mona Adel', hrEmployeeId: 'hr-1', ...input })));
+    const { el, page, fixture } = await render(PosUserDialog, undefined, { user: null, lastManager: false } satisfies PosUserDialogData);
+
+    // Step 1: no free-text Name input, Next disabled until an eligible employee is picked, hasPosAccount disabled.
+    expect(el.querySelector('input[aria-label="Name"]')).toBeNull();
+    const cards = [...el.querySelectorAll<HTMLButtonElement>('.emp-card')];
+    expect(cards.length).toBe(2);
+    expect(cards[0].disabled).toBe(false);
+    expect(cards[1].disabled).toBe(true);
+    expect(text(cards[1])).toContain('Has account · لديه حساب');
+    expect(el.querySelector<HTMLButtonElement>('button.next-btn')!.disabled).toBe(true);
+
+    // Clicking Refresh triggers live refresh.
+    el.querySelector<HTMLButtonElement>('button.refresh-btn')!.click();
+    expect(api.hrEmployees).toHaveBeenCalledWith(true);
+
+    // Select Mona Adel and move to Step 2.
+    cards[0].click();
+    fixture.detectChanges();
+    expect(el.querySelector<HTMLButtonElement>('button.next-btn')!.disabled).toBe(false);
+    el.querySelector<HTMLButtonElement>('button.next-btn')!.click();
+    fixture.detectChanges();
+    expect(page['step']()).toBe(2);
+
+    // Default role is Cashier (13/24); switching to Captain preselects 5/24, Kitchen 1/24, back to Cashier 13/24.
+    expect(page['grantedCount']()).toBe(13);
+    page['setRole']('Captain');
+    fixture.detectChanges();
+    expect(page['grantedCount']()).toBe(5);
+    page['setRole']('Kitchen');
+    fixture.detectChanges();
+    expect(page['grantedCount']()).toBe(1);
+    page['setRole']('Cashier');
+    fixture.detectChanges();
+    expect(page['grantedCount']()).toBe(13);
+
+    // Master "All · الكل" toggle on Setup section enables all 7 setup permissions and updates counts immediately.
+    const setupGroup = posPermissionGroups.find((g) => g.key === 'setup')!;
+    expect(page['enabledInGroup'](setupGroup)).toBe(0);
+    page['setGroupAll'](setupGroup, true);
+    fixture.detectChanges();
+    expect(page['enabledInGroup'](setupGroup)).toBe(7);
+    expect(page['grantedCount']()).toBe(20);
+
+    // Advance to Step 3: validate 4-digit PIN, then save with HR employee id + custom permissions.
+    el.querySelector<HTMLButtonElement>('button.next-btn')!.click();
+    fixture.detectChanges();
+    expect(page['step']()).toBe(3);
+
+    await page['save']();
+    expect(page['problem']()).toBe('A PIN is four digits. · الرقم السري 4 أرقام.');
+
+    page['pin'].set('2468');
+    page['maxDiscount'].set(15);
+    await page['save']();
+    expect(api.createUserFromHr).toHaveBeenCalledWith(expect.objectContaining({
+      hrEmployeeId: 'hr-1',
+      role: 'Cashier',
+      maxDiscountPercent: 15,
+      isActive: true,
+      pin: '2468',
+    }));
+    const sentPerms = api.createUserFromHr.mock.lastCall![0].permissions as string[];
+    expect(sentPerms.length).toBe(20);
+    expect(sentPerms).toContain('setup.menu');
+    expect(sentPerms).toContain('setup.integrations');
+    expect(close).toHaveBeenCalled();
+  });
+
+  it('edits existing HR-linked and legacy POS users without losing HR link and protects the last active manager', async () => {
     api.saveUser.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 422, error: { detail: 'Another member of staff has this PIN: choose another.' } })));
-    const edit = await render(PosUserDialog, undefined, { user: user({ id: 'sara', name: 'Sara', role: 'Cashier' }), lastManager: false } satisfies PosUserDialogData);
+    const edit = await render(PosUserDialog, undefined, {
+      user: user({ id: 'sara', name: 'Sara', role: 'Cashier', hrEmployeeId: 'hr-2', employeeCode: 'EMP-22', department: 'Cashier' }),
+      lastManager: false,
+    } satisfies PosUserDialogData);
+    expect(edit.el.querySelector('input[aria-label="Name"]')).toBeNull();
+    expect(text(edit.el)).toContain('HR · شؤون العاملين');
     await edit.page['save']();
-    expect(api.saveUser.mock.lastCall![1]).toMatchObject({ name: 'Sara', pin: null, permissions: null });
+    expect(api.saveUser.mock.lastCall![1]).toMatchObject({
+      name: 'Sara', pin: null, permissions: null, hrEmployeeId: 'hr-2', employeeCode: 'EMP-22', department: 'Cashier',
+    });
     expect(edit.page['problem']()).toContain('Another member of staff has this PIN');
 
-    // The last active manager: their role and Active not to be changed here.
+    // Legacy user without hrEmployeeId keeps Name editable; last active manager shows lock notice.
     TestBed.resetTestingModule();
     const last = await render(PosUserDialog, undefined, { user: user({}), lastManager: true } satisfies PosUserDialogData);
+    expect(last.el.querySelector('input[aria-label="Name"]')).not.toBeNull();
     expect(text(last.el)).toContain('The only active POS manager: make someone else a manager first.');
   });
 

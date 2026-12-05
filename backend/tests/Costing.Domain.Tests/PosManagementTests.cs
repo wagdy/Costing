@@ -64,5 +64,29 @@ public class PosManagementTests
         Assert.Throws<DomainException>(() => new PosUser(Guid.NewGuid(), "Sara", PosUserRole.Cashier, ["costing.view"], null, hash, "Boss"));
         Assert.Throws<DomainException>(() => new PosUser(Guid.NewGuid(), "Sara", PosUserRole.Cashier, null, 101, hash, "Boss"));
         Assert.Throws<DomainException>(() => new PosUser(Guid.NewGuid(), "Sara", PosUserRole.Cashier, null, null, " ", "Boss"));
+        Assert.Throws<DomainException>(() => new PosUser(Guid.NewGuid(), "Sara", PosUserRole.Cashier, null, null, hash, "Boss", Guid.Empty));
+    }
+
+    [Fact]
+    public void Permission_catalog_and_role_defaults_match_the_POS_and_store_defaults_as_null()
+    {
+        Assert.Equal(5, PosPermissions.Groups.Count);
+        Assert.Equal(24, PosPermissions.All.Count);
+        Assert.Equal(24, PosPermissions.DefaultFor(PosUserRole.Manager).Count);
+        Assert.Equal(13, PosPermissions.DefaultFor(PosUserRole.Cashier).Count);
+        Assert.Equal(5, PosPermissions.DefaultFor(PosUserRole.Captain).Count);
+        Assert.Equal(["service.kitchen"], PosPermissions.DefaultFor(PosUserRole.Kitchen));
+
+        // Choosing a role's exact defaults stores null; adding/removing any key stores the ordered custom set.
+        Assert.Null(PosPermissions.Store(PosUserRole.Cashier, PosPermissions.DefaultFor(PosUserRole.Cashier)));
+        Assert.Null(PosPermissions.Store(PosUserRole.Captain, PosPermissions.DefaultFor(PosUserRole.Captain)));
+        Assert.Null(PosPermissions.Store(PosUserRole.Kitchen, ["service.kitchen"]));
+        Assert.Equal(["service.kitchen", "reports.view"], PosPermissions.Store(PosUserRole.Kitchen, ["reports.view", "service.kitchen"]));
+
+        var hrId = Guid.NewGuid();
+        var linked = new PosUser(Guid.NewGuid(), "Mona Adel", PosUserRole.Cashier, PosPermissions.DefaultFor(PosUserRole.Cashier), 15,
+            PosPinHash.Hash("2468"), "Boss", hrId, " EMP-17 ", " Hall ");
+        Assert.Null(linked.Permissions);
+        Assert.Equal((hrId, "EMP-17", "Hall"), (linked.HrEmployeeId, linked.EmployeeCode, linked.Department));
     }
 }

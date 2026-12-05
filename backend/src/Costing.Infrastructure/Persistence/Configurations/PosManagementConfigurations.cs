@@ -33,6 +33,9 @@ internal sealed class PosUserConfiguration : IEntityTypeConfiguration<PosUser>
         builder.Property(u => u.Role).IsEnumName();
         builder.Property(u => u.MaxDiscountPercent).HasPrecision(5, 2);
         builder.Property(u => u.PinHash).HasMaxLength(200);
+        builder.Property(u => u.EmployeeCode).HasMaxLength(PosUser.MaxCodeLength);
+        builder.Property(u => u.Department).HasMaxLength(PosUser.MaxDepartmentLength);
+        builder.HasIndex(u => u.HrEmployeeId).IsUnique().HasFilter("\"HrEmployeeId\" IS NOT NULL");
         builder.Property(u => u.UpdatedBy).HasMaxLength(200);
         builder.Ignore(u => u.IsActiveManager);
     }

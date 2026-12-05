@@ -45,6 +45,9 @@ export interface PosUser {
   pinSetAtUtc: string;
   updatedAtUtc: string;
   updatedBy: string;
+  hrEmployeeId?: string | null;
+  employeeCode?: string | null;
+  department?: string | null;
 }
 
 // A PIN only to set or reset it: four digits; left out, the one there is stays.
@@ -55,6 +58,58 @@ export interface PosUserInput {
   maxDiscountPercent: number | null;
   isActive: boolean;
   pin?: string | null;
+  hrEmployeeId?: string | null;
+  employeeCode?: string | null;
+  department?: string | null;
+}
+
+export interface CreatePosUserFromHrInput {
+  hrEmployeeId: string;
+  role: PosUserRole;
+  permissions: string[] | null;
+  maxDiscountPercent: number | null;
+  isActive: boolean;
+  pin: string;
+}
+
+export type PosHrSource = 'Live' | 'Cached' | 'NotLinked' | 'Unreachable';
+
+export interface PosHrEmployee {
+  hrEmployeeId: string;
+  name: string;
+  code: string | null;
+  department: string | null;
+  branch: string | null;
+  hasPosAccount: boolean;
+  posUserName: string | null;
+}
+
+export interface PosHrEmployeesResponse {
+  employees: PosHrEmployee[];
+  source: PosHrSource;
+  message: string | null;
+  syncedAtUtc: string | null;
+}
+
+export interface PosPermissionItem {
+  key: string;
+  labelEn: string;
+  labelAr: string;
+  hintEn?: string | null;
+  hintAr?: string | null;
+}
+
+export interface PosPermissionGroup {
+  key: string;
+  icon: string;
+  titleEn: string;
+  titleAr: string;
+  items: PosPermissionItem[];
+}
+
+export interface PosPermissionSchema {
+  groups: PosPermissionGroup[];
+  roleDefaults: Record<PosUserRole, string[]>;
 }
 
 export interface PosVisibilityItem {
@@ -90,39 +145,122 @@ export const posDiscountScopes: readonly { value: PosDiscountScope; en: string; 
 ];
 
 export const posUserRoles: readonly { value: PosUserRole; en: string; ar: string }[] = [
-  { value: 'Manager', en: 'Manager', ar: 'مدير' },
   { value: 'Cashier', en: 'Cashier', ar: 'كاشير' },
   { value: 'Captain', en: 'Captain', ar: 'كابتن' },
   { value: 'Kitchen', en: 'Kitchen', ar: 'المطبخ' },
+  { value: 'Manager', en: 'Manager', ar: 'مدير' },
 ];
 
-// The POS's own permission keys (its Staff → Permissions), in its order, as a manager grants them.
-export const posPermissions: readonly { key: string; en: string; ar: string; group: 'Service' | 'Shift' | 'Setup' | 'Actions' }[] = [
-  { key: 'service.terminal', en: 'Terminal', ar: 'نقطة البيع', group: 'Service' },
-  { key: 'service.floor', en: 'Floor plan', ar: 'الصالة', group: 'Service' },
-  { key: 'service.online', en: 'Online orders', ar: 'الطلبات الأونلاين', group: 'Service' },
-  { key: 'service.checks', en: 'Checks', ar: 'الشيكات', group: 'Service' },
-  { key: 'service.kitchen', en: 'Kitchen screen', ar: 'شاشة المطبخ', group: 'Service' },
-  { key: 'service.captain', en: "Captain's app", ar: 'تطبيق الكابتن', group: 'Service' },
-  { key: 'shift.current', en: 'Current shift & Z report', ar: 'الوردية الحالية', group: 'Shift' },
-  { key: 'shift.open-close', en: 'Open & close the shift', ar: 'فتح وإغلاق الوردية', group: 'Shift' },
-  { key: 'shift.paid-out', en: 'Paid outs', ar: 'المصروفات', group: 'Shift' },
-  { key: 'shift.past', en: 'Past shifts', ar: 'الورديات السابقة', group: 'Shift' },
-  { key: 'setup.menu', en: 'Menu', ar: 'المنيو', group: 'Setup' },
-  { key: 'setup.tables', en: 'Tables', ar: 'الترابيزات', group: 'Setup' },
-  { key: 'setup.printers', en: 'Printers', ar: 'الطابعات', group: 'Setup' },
-  { key: 'setup.pos-settings', en: 'POS settings', ar: 'إعدادات نقطة البيع', group: 'Setup' },
-  { key: 'setup.void-reasons', en: 'Void reasons', ar: 'أسباب الإلغاء', group: 'Setup' },
-  { key: 'setup.quick-notes', en: 'Quick notes', ar: 'الملاحظات السريعة', group: 'Setup' },
-  { key: 'setup.integrations', en: 'Integrations', ar: 'الربط', group: 'Setup' },
-  { key: 'users.manage', en: 'Staff', ar: 'المستخدمين', group: 'Setup' },
-  { key: 'settings.manage', en: 'Company settings', ar: 'إعدادات الشركة', group: 'Setup' },
-  { key: 'action.settle', en: 'Take payment', ar: 'تحصيل الحساب', group: 'Actions' },
-  { key: 'action.void', en: 'Void', ar: 'الإلغاء', group: 'Actions' },
-  { key: 'action.discount', en: 'Discount', ar: 'الخصم', group: 'Actions' },
-  { key: 'orders.authorize', en: "Manager's yes without a PIN", ar: 'موافقة المدير دون رقم سري', group: 'Actions' },
-  { key: 'reports.view', en: 'Reports', ar: 'التقارير', group: 'Actions' },
+// The POS's own 5-section / 24-permission catalog (matching POS Staff → Add from HR & Permissions 1:1).
+export const posPermissionGroups: readonly PosPermissionGroup[] = [
+  {
+    key: 'service',
+    icon: 'point_of_sale',
+    titleEn: 'Service',
+    titleAr: 'الخدمة',
+    items: [
+      { key: 'service.terminal', labelEn: 'Terminal', labelAr: 'نقطة البيع' },
+      { key: 'service.floor', labelEn: 'Floor plan', labelAr: 'الصالة' },
+      { key: 'service.online', labelEn: 'Online orders', labelAr: 'الطلبات أونلاين' },
+      { key: 'service.checks', labelEn: 'Checks & receipts', labelAr: 'الشيكات' },
+      { key: 'service.kitchen', labelEn: 'Kitchen screen', labelAr: 'شاشة المطبخ' },
+      { key: 'service.captain', labelEn: 'Captain', labelAr: 'الكابتن' },
+    ],
+  },
+  {
+    key: 'shift',
+    icon: 'schedule',
+    titleEn: 'Shift',
+    titleAr: 'الوردية',
+    items: [
+      { key: 'shift.current', labelEn: 'Current shift & Z report', labelAr: 'الوردية الحالية وتقرير Z' },
+      { key: 'shift.open-close', labelEn: 'Open & close the shift', labelAr: 'فتح وإغلاق الوردية' },
+      { key: 'shift.paid-out', labelEn: 'Paid outs & invoices', labelAr: 'الصرف والفواتير' },
+      { key: 'shift.past', labelEn: 'Past shifts', labelAr: 'الورديات السابقة' },
+    ],
+  },
+  {
+    key: 'setup',
+    icon: 'tune',
+    titleEn: 'Setup',
+    titleAr: 'الإعداد',
+    items: [
+      { key: 'setup.menu', labelEn: 'Menu', labelAr: 'المنيو' },
+      { key: 'setup.tables', labelEn: 'Tables', labelAr: 'الترابيزات' },
+      { key: 'setup.printers', labelEn: 'Printers', labelAr: 'الطابعات' },
+      { key: 'setup.pos-settings', labelEn: 'POS settings', labelAr: 'إعدادات البيع' },
+      { key: 'setup.void-reasons', labelEn: 'Void reasons', labelAr: 'أسباب الإلغاء' },
+      { key: 'setup.quick-notes', labelEn: 'Quick kitchen notes', labelAr: 'ملاحظات المطبخ' },
+      { key: 'setup.integrations', labelEn: 'Integrations', labelAr: 'الربط' },
+    ],
+  },
+  {
+    key: 'staff',
+    icon: 'badge',
+    titleEn: 'Staff & company',
+    titleAr: 'الموظفون والشركة',
+    items: [
+      { key: 'users.manage', labelEn: 'Staff & PINs', labelAr: 'الموظفون والأرقام السرية', hintEn: "Never a manager's account", hintAr: 'لا يشمل حسابات المديرين' },
+      { key: 'settings.manage', labelEn: 'Company settings', labelAr: 'إعدادات الشركة' },
+    ],
+  },
+  {
+    key: 'actions',
+    icon: 'shield',
+    titleEn: 'Sensitive actions',
+    titleAr: 'إجراءات حساسة',
+    items: [
+      { key: 'action.settle', labelEn: 'Take payment', labelAr: 'تحصيل الحساب', hintEn: 'Pay, split, print bills', hintAr: 'الدفع والفصل وطباعة الشيك' },
+      { key: 'action.void', labelEn: 'Void', labelAr: 'إلغاء', hintEn: "Without it, a manager's PIN", hintAr: 'بدونها يلزم رقم المدير' },
+      { key: 'action.discount', labelEn: 'Discounts', labelAr: 'الخصومات', hintEn: "Without it, a manager's PIN", hintAr: 'بدونها يلزم رقم المدير' },
+      {
+        key: 'orders.authorize',
+        labelEn: 'Approve without a manager PIN',
+        labelAr: 'الموافقة بدون رقم المدير',
+        hintEn: 'Voids after the kitchen, discounts past the limit',
+        hintAr: 'الإلغاء بعد المطبخ والخصم فوق الحد',
+      },
+      { key: 'reports.view', labelEn: 'Reports', labelAr: 'التقارير' },
+    ],
+  },
 ];
+
+export const posPermissionKeys: readonly string[] = posPermissionGroups.flatMap((g) => g.items.map((i) => i.key));
+
+export const posRoleDefaults: Record<PosUserRole, readonly string[]> = {
+  Manager: posPermissionKeys,
+  Cashier: [
+    'service.terminal', 'service.floor', 'service.online', 'service.checks', 'service.kitchen', 'service.captain',
+    'shift.current', 'shift.open-close', 'shift.paid-out', 'shift.past',
+    'action.settle', 'action.void', 'action.discount',
+  ],
+  Captain: ['service.terminal', 'service.floor', 'service.online', 'service.captain', 'action.void'],
+  Kitchen: ['service.kitchen'],
+};
+
+export function effectivePosPermissions(
+  role: PosUserRole,
+  permissions: readonly string[] | null,
+  defaults: Record<PosUserRole, readonly string[]> = posRoleDefaults,
+): string[] {
+  if (role === 'Manager' || permissions === null) return [...(defaults[role] ?? [])];
+  return [...permissions];
+}
+
+export function normalizePosPermissionsForSave(
+  role: PosUserRole,
+  selected: ReadonlySet<string>,
+  groups: readonly PosPermissionGroup[] = posPermissionGroups,
+  defaults: Record<PosUserRole, readonly string[]> = posRoleDefaults,
+): string[] | null {
+  if (role === 'Manager') return null;
+  const ordered = groups.flatMap((g) => g.items.map((i) => i.key)).filter((k) => selected.has(k));
+  const roleDefault = defaults[role] ?? [];
+  if (ordered.length === roleDefault.length && ordered.every((k, idx) => k === roleDefault[idx])) {
+    return null;
+  }
+  return ordered;
+}
 
 @Injectable({ providedIn: 'root' })
 export class PosAdminApi {
@@ -142,6 +280,18 @@ export class PosAdminApi {
 
   users(): Observable<PosUser[]> {
     return this.http.get<PosUser[]>('/api/pos/users');
+  }
+
+  hrEmployees(refresh = false): Observable<PosHrEmployeesResponse> {
+    return this.http.get<PosHrEmployeesResponse>(refresh ? '/api/pos/users/hr-employees?refresh=true' : '/api/pos/users/hr-employees');
+  }
+
+  permissionSchema(): Observable<PosPermissionSchema> {
+    return this.http.get<PosPermissionSchema>('/api/pos/users/permission-schema');
+  }
+
+  createUserFromHr(input: CreatePosUserFromHrInput): Observable<PosUser> {
+    return this.http.post<PosUser>('/api/pos/users', input);
   }
 
   saveUser(id: string, input: PosUserInput): Observable<PosUser> {

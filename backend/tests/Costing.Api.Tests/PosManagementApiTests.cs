@@ -197,4 +197,27 @@ public class PosManagementApiTests
         await Json(await manager.PutAsJsonAsync("/api/pos/menu-visibility/items/62", new { show = true }, Cancel));
         Assert.Equal("61,62,71 | Pizza,Drinks", Of(await Json(await pos.GetAsync("/api/integrations/pos/menu", Cancel))));
     }
+
+    [Fact]
+    public async Task Pos_user_schema_hr_lookup_and_hr_required_post_endpoint_work_as_contracted()
+    {
+        await using var api = await TestApi.StartAsync();
+        var manager = await api.ManagerAsync();
+
+        var schema = await Json(await manager.GetAsync("/api/pos/users/permission-schema", Cancel));
+        Assert.Equal(5, schema.GetProperty("groups").GetArrayLength());
+        Assert.Equal(13, schema.GetProperty("roleDefaults").GetProperty("Cashier").GetArrayLength());
+
+        var hr = await Json(await manager.GetAsync("/api/pos/users/hr-employees", Cancel));
+        Assert.Equal("NotLinked", hr.GetProperty("source").GetString());
+        Assert.Equal(0, hr.GetProperty("employees").GetArrayLength());
+
+        // POST /api/pos/users requires a valid non-empty HrEmployeeId (400 Bad Request).
+        var missingHr = await manager.PostAsJsonAsync("/api/pos/users", new
+        {
+            hrEmployeeId = Guid.Empty, role = "Cashier", pin = "1234", isActive = true,
+        }, Cancel);
+        Assert.Equal(HttpStatusCode.BadRequest, missingHr.StatusCode);
+        Assert.Contains(PosUserRules.HrEmployeeRequired, await missingHr.Content.ReadAsStringAsync(Cancel));
+    }
 }
