@@ -46,17 +46,19 @@ public sealed class PosIntegrationController(ISender sender, IPosSyncJournal jou
     }
 
     // What the POS works by, offline (POS → Discounts, Users): its named discounts and its staff, the
-    // PINs as salted hashes. Unchanged since the POS last read it (If-None-Match), 304 and nothing else.
+    // PINs as salted hashes. Unchanged since the POS last read it (If-None-Match), 304 and nothing else
+    // unless force=true is explicitly requested.
     [HttpGet("config")]
-    public async Task<IActionResult> Config(CancellationToken cancellationToken)
+    public async Task<IActionResult> Config([FromQuery] bool force = false, CancellationToken cancellationToken = default)
     {
         var config = await sender.Send(new Costing.Application.Pos.GetPosConfigQuery(), cancellationToken);
         var etag = $"\"{config.Version}\"";
         Response.Headers.ETag = etag;
-        if (Request.Headers.IfNoneMatch.Any(v => v == etag || v == config.Version))
+        Response.Headers.CacheControl = "no-store, no-cache";
+        if (!force && Request.Headers.IfNoneMatch.Any(v => v == etag || v == config.Version))
             return StatusCode(StatusCodes.Status304NotModified);
         await journal.WriteAsync(new PosSyncLog("config", PosSyncOutcome.Served,
-            $"POS settings read by the POS: {config.Discounts.Count} discounts, {config.Users.Count(u => u.IsActive)} active staff."), cancellationToken);
+            $"POS settings read by the POS: {config.Discounts.Count} discounts, {config.Users.Count(u => u.IsActive)} active staff ({config.Users.Count} total)."), cancellationToken);
         return Ok(config);
     }
 
