@@ -45,6 +45,7 @@ import { EodPayoutForm } from './end-of-day-payouts';
 import { ClosedDayData, ClosedDayDialog, ReassignDateData, ReassignDateDialog, SalesOverrideData, SalesOverrideDialog } from './end-of-day-reasons';
 import { EndOfDayUndo } from './end-of-day-undo';
 import { PhotoSource, PhotoThumb, viewPhoto } from './end-of-day-photo';
+import { EndOfDayCardSlips } from './end-of-day-card-slips';
 import { BusinessDay, Treasury } from './financials';
 
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -623,7 +624,7 @@ export class EndOfDaySummaryDialog {
 // Everything is kept as it is typed: an entry once added, the sales a moment after.
 @Component({
   selector: 'app-end-of-day-page',
-  imports: [DatePick, DatePipe, EodInvoiceForm, EodPayoutForm, FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatProgressBarModule, MoneyPipe,
+  imports: [DatePick, DatePipe, EndOfDayCardSlips, EodInvoiceForm, EodPayoutForm, FormsModule, MatButtonModule, MatFormFieldModule, MatIconModule, MatInputModule, MatProgressBarModule, MoneyPipe,
     PhotoThumb, RouterLink, TextFieldModule],
   template: `
     <header class="head">
@@ -1039,6 +1040,7 @@ export class EndOfDaySummaryDialog {
             <span class="muted small" aria-live="polite">{{ salesState() }}</span>
           }
         </div>
+        <app-eod-card-slips [slips]="day()?.cardSlips ?? []" [cardAmount]="sales().cardAmount ?? 0" />
         @if (salesProblem(); as p) {
           <p class="error" role="alert">{{ p }}</p>
         }

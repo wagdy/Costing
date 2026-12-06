@@ -99,6 +99,7 @@ public static class DependencyInjection
         services.AddScoped<IPurchaseAttachmentStore, PurchaseAttachmentStore>();
         services.AddScoped<Costing.Domain.EndOfDay.IEndOfDayRepository, EndOfDayRepository>();
         services.AddScoped<Costing.Domain.EndOfDay.IEndOfDayPhotoStore, EndOfDayPhotoStore>();
+        services.AddScoped<Costing.Domain.EndOfDay.IPosCardSettlementSlipRepository, PosCardSettlementSlipRepository>();
         services.AddScoped<ISupplierRepository, SupplierRepository>();
         services.AddScoped<IPurchaseCategoryRepository, PurchaseCategoryRepository>();
         services.AddScoped<Domain.Stations.IKitchenStationRepository, KitchenStationRepository>();

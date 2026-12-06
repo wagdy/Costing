@@ -110,6 +110,28 @@ export interface EndOfDayPos {
   resend: boolean;
 }
 
+// A synced Visa/Card terminal settlement slip photo (or manager override record) from the POS.
+export interface EndOfDayCardSlip {
+  id: string;
+  externalSlipId: string;
+  externalShiftId: string;
+  shiftNumber: number | null;
+  cashierName: string | null;
+  expectedCardAmount: number;
+  terminalTotal: number | null;
+  variance: number | null;
+  fileName: string | null;
+  contentType: string | null;
+  sizeBytes: number;
+  hasImage: boolean;
+  imageUrl: string | null;
+  capturedAtUtc: string;
+  closedAtUtc: string | null;
+  isOverride: boolean;
+  overrideReason: string | null;
+  overrideByUserName: string | null;
+}
+
 export interface EndOfDay {
   id: string;
   date: string;
@@ -170,6 +192,8 @@ export interface EndOfDay {
   auditTrail?: string | null;
   // From the POS: none when nothing on the day came from it.
   pos?: EndOfDayPos | null;
+  // Synced Visa/Card settlement slips (and any manager override records) for this day.
+  cardSlips?: EndOfDayCardSlip[];
 }
 
 // A draft dated after the day to close next (مسودة عالقة): moved there by a manager, with why.
@@ -428,6 +452,11 @@ export class EndOfDayApi {
   // A photo of the day: an invoice's or a payment's receipt by its id, the sales report's by the day's.
   photo(date: string, photoId: string): Observable<Blob> {
     return this.http.get(`/api/end-of-day/${date}/photos/${photoId}`, { responseType: 'blob' });
+  }
+
+  // A synced Visa/Card settlement slip image by its id (authenticated, branch-scoped).
+  cardSlipImage(slipId: string): Observable<Blob> {
+    return this.http.get(`/api/eod/card-slips/${slipId}/image`, { responseType: 'blob' });
   }
 }
 

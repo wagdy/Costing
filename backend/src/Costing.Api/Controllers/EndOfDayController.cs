@@ -231,6 +231,19 @@ public sealed class EndOfDayController(ISender sender) : ControllerBase
         return download ? File(photo.Content, photo.ContentType, photo.FileName) : File(photo.Content, photo.ContentType);
     }
 
+    // A synced Visa/Card settlement slip photo by its id (branch-scoped).
+    [HttpGet("card-slips/{id:guid}/image")]
+    [HttpGet("/api/eod/card-slips/{id:guid}/image")]
+    [CostingTab(Readers)]
+    public async Task<IActionResult> GetCardSlipImage(Guid id, [FromQuery] bool download, CancellationToken cancellationToken)
+    {
+        if (await sender.Send(new GetEndOfDayCardSlipImageQuery(id), cancellationToken) is not { } photo)
+            return NotFound();
+        Response.Headers.XContentTypeOptions = "nosniff";
+        Response.Headers.CacheControl = "private, max-age=3600";
+        return download ? File(photo.Content, photo.ContentType, photo.FileName) : File(photo.Content, photo.ContentType);
+    }
+
     private async Task<ActionResult<EndOfDayDto>> AddPayout(
         DateOnly date, EndOfDayPayoutKind kind, string? id, string? payee, EndOfDayPayoutForm form, CancellationToken cancellationToken)
     {

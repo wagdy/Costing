@@ -624,6 +624,90 @@ namespace Costing.Infrastructure.Persistence.Migrations
                     b.ToTable("EndOfDayReports", "costing");
                 });
 
+            modelBuilder.Entity("Costing.Domain.EndOfDay.PosCardSettlementSlip", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BranchId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValue(new Guid("b2a40000-0000-4000-8000-000000000001"));
+
+                    b.Property<DateOnly>("BusinessDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("CapturedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CashierName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime?>("ClosedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ContentType")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<decimal>("ExpectedCardAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<Guid>("ExternalShiftId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ExternalSlipId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FileName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<byte[]>("ImageData")
+                        .HasColumnType("bytea");
+
+                    b.Property<bool>("IsOverride")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("OverrideByUserName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("OverrideReason")
+                        .HasMaxLength(400)
+                        .HasColumnType("character varying(400)");
+
+                    b.Property<DateTime>("ReceivedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("ShiftNumber")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SizeBytes")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("TerminalTotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExternalSlipId")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "BusinessDate");
+
+                    b.ToTable("PosCardSettlementSlips", "costing");
+                });
+
             modelBuilder.Entity("Costing.Domain.Expenses.ExpenseItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -4237,6 +4321,15 @@ namespace Costing.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Costing.Domain.EndOfDay.EndOfDayReport", b =>
+                {
+                    b.HasOne("Costing.Domain.Company.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Costing.Domain.EndOfDay.PosCardSettlementSlip", b =>
                 {
                     b.HasOne("Costing.Domain.Company.Branch", null)
                         .WithMany()

@@ -84,3 +84,53 @@ internal sealed class EndOfDayPhotoStore(CostingDbContext db) : IEndOfDayPhotoSt
             db.EndOfDayPhotos.Remove(photo);
     }
 }
+
+internal sealed class PosCardSettlementSlipConfiguration : IEntityTypeConfiguration<PosCardSettlementSlip>
+{
+    public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<PosCardSettlementSlip> builder)
+    {
+        builder.ToTable("PosCardSettlementSlips", CostingDbContext.CostingSchema);
+        builder.Property(s => s.BranchId).HasDefaultValue(Domain.Company.Branch.DefaultId).HasSentinel(Guid.Empty);
+        builder.HasOne<Domain.Company.Branch>().WithMany().HasForeignKey(s => s.BranchId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(s => s.ExternalSlipId).IsUnique();
+        builder.HasIndex(s => new { s.BranchId, s.BusinessDate });
+        builder.Property(s => s.CashierName).HasMaxLength(PosCardSettlementSlip.MaxCashierName);
+        builder.Property(s => s.ExpectedCardAmount).HasPrecision(18, 2);
+        builder.Property(s => s.TerminalTotal).HasPrecision(18, 2);
+        builder.Property(s => s.FileName).HasMaxLength(PosCardSettlementSlip.MaxFileName);
+        builder.Property(s => s.ContentType).HasMaxLength(80);
+        builder.Property(s => s.ImageData).HasColumnType("bytea");
+        builder.Property(s => s.OverrideReason).HasMaxLength(PosCardSettlementSlip.MaxOverrideReason);
+        builder.Property(s => s.OverrideByUserName).HasMaxLength(PosCardSettlementSlip.MaxCashierName);
+    }
+}
+
+internal sealed class PosCardSettlementSlipRepository(CostingDbContext db, Costing.Application.Company.ICurrentBranch branch)
+    : IPosCardSettlementSlipRepository
+{
+    public async Task<IReadOnlyList<PosCardSettlementSlipMeta>> GetForDateAsync(DateOnly date, CancellationToken cancellationToken = default)
+    {
+        var here = await branch.BranchIdAsync(cancellationToken);
+        return await db.PosCardSettlementSlips
+            .AsNoTracking()
+            .Where(s => s.BranchId == here && s.BusinessDate == date)
+            .OrderBy(s => s.ShiftNumber)
+            .ThenBy(s => s.CapturedAtUtc)
+            .Select(s => new PosCardSettlementSlipMeta(
+                s.Id, s.ExternalSlipId, s.ExternalShiftId, s.BusinessDate, s.ShiftNumber, s.CashierName,
+                s.ExpectedCardAmount, s.TerminalTotal, s.FileName, s.ContentType, s.SizeBytes,
+                s.CapturedAtUtc, s.ClosedAtUtc, s.IsOverride, s.OverrideReason, s.OverrideByUserName))
+            .ToListAsync(cancellationToken);
+    }
+
+    public Task<PosCardSettlementSlip?> GetByExternalSlipIdAsync(Guid externalSlipId, CancellationToken cancellationToken = default) =>
+        db.PosCardSettlementSlips.SingleOrDefaultAsync(s => s.ExternalSlipId == externalSlipId, cancellationToken);
+
+    public async Task<PosCardSettlementSlip?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var here = await branch.BranchIdAsync(cancellationToken);
+        return await db.PosCardSettlementSlips.AsNoTracking().SingleOrDefaultAsync(s => s.Id == id && s.BranchId == here, cancellationToken);
+    }
+
+    public void Add(PosCardSettlementSlip slip) => db.PosCardSettlementSlips.Add(slip);
+}

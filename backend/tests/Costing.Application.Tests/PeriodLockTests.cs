@@ -69,6 +69,7 @@ public class PeriodLockTests
         ["RejectRequestCommand"] = "nothing done",
         // A document kept with an invoice: no figure changes.
         ["AttachPurchaseInvoiceFileCommand"] = "a document",
+        ["ReceivePosCardSlipCommand"] = "a document",
         // The system itself: settings, users, the lock, the links.
         ["UpdateCompanySettingsCommand"] = "settings", ["UploadCompanyLogoCommand"] = "settings", ["RemoveCompanyLogoCommand"] = "settings",
         ["LockBooksCommand"] = "the lock", ["UnlockBooksCommand"] = "the lock", ["SetUserTabsCommand"] = "users",

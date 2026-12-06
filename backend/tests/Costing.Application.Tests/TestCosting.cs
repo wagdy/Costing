@@ -60,6 +60,7 @@ public sealed class TestCosting
     public ProfileStore Profile { get; } = new();
     public SettingsStore Settings { get; } = new();
     public EndOfDayStore EndOfDays { get; } = new();
+    public PosCardSettlementSlipStore CardSlips { get; } = new();
     public PosStore Pos { get; } = new();
     public HrStore Hr { get; } = new();
 
@@ -122,6 +123,7 @@ public sealed class TestCosting
         services.AddSingleton<Costing.Domain.Company.ICompanySettingsStore>(Settings);
         services.AddSingleton<IEndOfDayRepository>(EndOfDays);
         services.AddSingleton<IEndOfDayPhotoStore>(EndOfDays);
+        services.AddSingleton<IPosCardSettlementSlipRepository>(CardSlips);
         services.AddSingleton<IPosLinkStore>(Pos);
         services.AddSingleton<IPosZReportRepository>(Pos.Reports);
         services.AddSingleton<IPosDayRepository>(Pos.Days);
@@ -1011,5 +1013,29 @@ public sealed class PosUserStore : Costing.Domain.Pos.IPosUserRepository
     public void Add(Costing.Domain.Pos.PosUser aggregate) => All.Add(aggregate);
     public Task<IReadOnlyList<Costing.Domain.Pos.PosUser>> GetAllAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<Costing.Domain.Pos.PosUser>>(All.OrderBy(u => u.Name).ToList());
+}
+
+public sealed class PosCardSettlementSlipStore : IPosCardSettlementSlipRepository
+{
+    public List<PosCardSettlementSlip> All { get; } = new();
+
+    public Task<IReadOnlyList<PosCardSettlementSlipMeta>> GetForDateAsync(DateOnly date, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<PosCardSettlementSlipMeta>>(All
+            .Where(s => s.BusinessDate == date)
+            .OrderBy(s => s.ShiftNumber)
+            .ThenBy(s => s.CapturedAtUtc)
+            .Select(s => new PosCardSettlementSlipMeta(
+                s.Id, s.ExternalSlipId, s.ExternalShiftId, s.BusinessDate, s.ShiftNumber, s.CashierName,
+                s.ExpectedCardAmount, s.TerminalTotal, s.FileName, s.ContentType, s.SizeBytes,
+                s.CapturedAtUtc, s.ClosedAtUtc, s.IsOverride, s.OverrideReason, s.OverrideByUserName))
+            .ToList());
+
+    public Task<PosCardSettlementSlip?> GetByExternalSlipIdAsync(Guid externalSlipId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(All.SingleOrDefault(s => s.ExternalSlipId == externalSlipId));
+
+    public Task<PosCardSettlementSlip?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default) =>
+        Task.FromResult(All.SingleOrDefault(s => s.Id == id));
+
+    public void Add(PosCardSettlementSlip slip) => All.Add(slip);
 }
 

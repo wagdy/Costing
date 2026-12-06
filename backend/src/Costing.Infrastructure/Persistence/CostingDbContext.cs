@@ -86,6 +86,7 @@ public sealed class CostingDbContext(DbContextOptions<CostingDbContext> options)
     public DbSet<ManualSalesSheet> ManualSalesSheets => Set<ManualSalesSheet>();
     public DbSet<EndOfDayReport> EndOfDayReports => Set<EndOfDayReport>();
     public DbSet<EndOfDayPhotoContent> EndOfDayPhotos => Set<EndOfDayPhotoContent>();
+    public DbSet<PosCardSettlementSlip> PosCardSettlementSlips => Set<PosCardSettlementSlip>();
     public DbSet<Domain.Integrations.PosLink> PosLinks => Set<Domain.Integrations.PosLink>();
     public DbSet<Domain.Integrations.PosZReport> PosZReports => Set<Domain.Integrations.PosZReport>();
     public DbSet<Domain.Integrations.PosDay> PosDays => Set<Domain.Integrations.PosDay>();

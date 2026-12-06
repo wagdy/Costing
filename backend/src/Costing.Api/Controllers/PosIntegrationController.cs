@@ -92,6 +92,11 @@ public sealed class PosIntegrationController(ISender sender, IPosSyncJournal jou
     public async Task<IActionResult> Event(JsonElement envelope, CancellationToken cancellationToken)
     {
         var kind = envelope.TryGetProperty("kind", out var k) && k.ValueKind == JsonValueKind.String ? k.GetString() : null;
+        // A Visa / Card terminal settlement slip photo (or manager override audit) synced when a shift closes.
+        if (kind == PosCardSlipEvent.Kind && envelope.TryGetProperty("data", out var slipData))
+        {
+            return await ReceiveCardSlipAsync(slipData, cancellationToken);
+        }
         // A floor document (a paid-out from the drawer, a credit invoice): into the end of day of its business day.
         if (kind is PosPaidOutEvent.Kind or PosPaidOutEvent.CreditInvoiceEvent && envelope.TryGetProperty("data", out var paidOut))
         {
@@ -131,6 +136,32 @@ public sealed class PosIntegrationController(ISender sender, IPosSyncJournal jou
             return UnprocessableEntity(new { errors = new[] { "day.closed could not be read: " + ex.Message } });
         }
         return await ReceiveAsync(report, "events", cancellationToken);
+    }
+
+    [HttpPost("card-slips")]
+    public Task<IActionResult> CardSlip(JsonElement data, CancellationToken cancellationToken) =>
+        ReceiveCardSlipAsync(data, cancellationToken);
+
+    private async Task<IActionResult> ReceiveCardSlipAsync(JsonElement data, CancellationToken cancellationToken)
+    {
+        PosCardSlipInput input;
+        try
+        {
+            input = PosCardSlipEvent.Read(data);
+        }
+        catch (Exception ex) when (ex is DomainException or FormatException or InvalidOperationException)
+        {
+            await journal.WriteAsync(new PosSyncLog(PosCardSlipEvent.Kind, PosSyncOutcome.Refused, $"{PosCardSlipEvent.Kind} could not be read: " + ex.Message), cancellationToken);
+            return UnprocessableEntity(new { errors = new[] { $"{PosCardSlipEvent.Kind} could not be read: " + ex.Message } });
+        }
+        try
+        {
+            return Ok(await sender.Send(new ReceivePosCardSlipCommand(input), cancellationToken));
+        }
+        catch (ConflictException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { errors = new[] { "Busy: send it again in a moment." } });
+        }
     }
 
     // Refused (a business rule): 422, and the POS keeps it as failed until it is sent again.

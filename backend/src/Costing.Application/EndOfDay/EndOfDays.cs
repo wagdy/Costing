@@ -112,6 +112,27 @@ public sealed record EndOfDayPosDto(
     int Payouts,
     bool Resend);
 
+// A Visa / Card terminal settlement slip photo (or manager override audit record) synced from the POS.
+public sealed record EndOfDayCardSlipDto(
+    Guid Id,
+    Guid ExternalSlipId,
+    Guid ExternalShiftId,
+    int? ShiftNumber,
+    string? CashierName,
+    decimal ExpectedCardAmount,
+    decimal? TerminalTotal,
+    decimal? Variance,
+    string? FileName,
+    string? ContentType,
+    int SizeBytes,
+    bool HasImage,
+    string? ImageUrl,
+    DateTime CapturedAtUtc,
+    DateTime? ClosedAtUtc,
+    bool IsOverride,
+    string? OverrideReason,
+    string? OverrideByUserName);
+
 public sealed record EndOfDayDto(
     Guid Id,
     DateOnly Date,
@@ -171,7 +192,9 @@ public sealed record EndOfDayDto(
     string? ClosedDayReason = null,
     string? AuditTrail = null,
     // From the POS: none when nothing on the day came from it.
-    EndOfDayPosDto? Pos = null);
+    EndOfDayPosDto? Pos = null,
+    // Synced Visa/Card terminal settlement slip photos (and any manager override records) for this day.
+    IReadOnlyList<EndOfDayCardSlipDto>? CardSlips = null);
 
 // The days in their order (التسلسل الزمني): the last one closed and the one to close next (none
 // before the first is ever closed: any day up to today starts the sequence), today as the till
@@ -362,10 +385,14 @@ public sealed record RemoveEndOfDayPayoutCommand(DateOnly Date, Guid PayoutId, s
 // A photo of the day: an invoice's or a payment's receipt by its id, the sales report's by the day's.
 public sealed record GetEndOfDayPhotoQuery(DateOnly Date, Guid PhotoId) : IRequest<EndOfDayPhotoFile?>;
 
+// A synced Visa/Card settlement slip image by its id (branch-scoped).
+public sealed record GetEndOfDayCardSlipImageQuery(Guid SlipId) : IRequest<EndOfDayPhotoFile?>;
+
 // What the use cases share: the day, made by its first entry; the photo checked; the day as shown.
 internal sealed class EndOfDayDays(
     IEndOfDayRepository days,
     IEndOfDayPhotoStore photos,
+    IPosCardSettlementSlipRepository cardSlips,
     ISupplierRepository suppliers,
     ISafeTransactionRepository safe,
     IBusinessCalendar calendar,
@@ -681,6 +708,15 @@ internal sealed class EndOfDayDays(
                     p.Id, p.Kind, p.SupplierId, p.EmployeeId, payee, p.Amount, p.Note, EndOfDayPhotoDto.From(p.Receipt)!, p.AddedAtUtc,
                     await VoucherStateAsync(p, cancellationToken), p.VoucheredAtUtc, p.FromPos, p.PosShiftNumber));
             }
+            var daySlips = (await cardSlips.GetForDateAsync(day.Date, cancellationToken))
+                .Select(s => new EndOfDayCardSlipDto(
+                    s.Id, s.ExternalSlipId, s.ExternalShiftId, s.ShiftNumber, s.CashierName,
+                    s.ExpectedCardAmount, s.TerminalTotal,
+                    s.TerminalTotal.HasValue ? Math.Round(s.TerminalTotal.Value - s.ExpectedCardAmount, 2, MidpointRounding.AwayFromZero) : null,
+                    s.FileName, s.ContentType, s.SizeBytes, !s.IsOverride && s.SizeBytes > 0,
+                    !s.IsOverride && s.SizeBytes > 0 ? $"/api/eod/card-slips/{s.Id}/image" : null,
+                    s.CapturedAtUtc, s.ClosedAtUtc, s.IsOverride, s.OverrideReason, s.OverrideByUserName))
+                .ToList();
             dtos.Add(new EndOfDayDto(
                 day.Id, day.Date, day.Status, day.CashAmount, day.CardAmount, day.TaxAmount, day.VoidsAmount, day.Notes,
                 EndOfDayPhotoDto.From(day.SalesPhoto),
@@ -696,7 +732,7 @@ internal sealed class EndOfDayDays(
                 day.CountOf(EndOfDayPayoutKind.SupplierPayment), day.TotalOf(EndOfDayPayoutKind.SupplierPayment),
                 day.CountOf(EndOfDayPayoutKind.EmployeeAdvance), day.TotalOf(EndOfDayPayoutKind.EmployeeAdvance),
                 day.CashTax, day.CashSalesCollected, day.CashPaidOut, day.NetCashInTill, day.DiscountsAmount, day.DiscountReasons.ToList(),
-                day.ReopenReason, null, day.IsClosedDay, day.ClosedDayReason, day.AuditTrail, await PosAsync(day, cancellationToken)));
+                day.ReopenReason, null, day.IsClosedDay, day.ClosedDayReason, day.AuditTrail, await PosAsync(day, cancellationToken), daySlips));
         }
         return dtos;
     }
@@ -1158,5 +1194,17 @@ internal sealed class GetEndOfDayPhotoQueryHandler(IEndOfDayRepository days, IEn
         return photo is not null && await photos.GetAsync(request.PhotoId, cancellationToken) is { } content
             ? new EndOfDayPhotoFile(photo.FileName, photo.ContentType, content)
             : null;
+    }
+}
+
+internal sealed class GetEndOfDayCardSlipImageQueryHandler(IPosCardSettlementSlipRepository slips)
+    : IRequestHandler<GetEndOfDayCardSlipImageQuery, EndOfDayPhotoFile?>
+{
+    public async Task<EndOfDayPhotoFile?> Handle(GetEndOfDayCardSlipImageQuery request, CancellationToken cancellationToken)
+    {
+        var slip = await slips.GetByIdAsync(request.SlipId, cancellationToken);
+        if (slip is null || slip.IsOverride || slip.ImageData is not { Length: > 0 } || slip.ContentType is null)
+            return null;
+        return new EndOfDayPhotoFile(slip.FileName ?? "visa-slip.jpg", slip.ContentType, slip.ImageData);
     }
 }
